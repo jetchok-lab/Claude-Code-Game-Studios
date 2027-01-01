@@ -253,7 +253,8 @@ Japanese text uses system fonts: Hiragino on macOS, Yu Gothic or Meiryo on Windo
 ## Performance
 
 - Measured in headless Chromium: about 245 draw calls and 240,000 triangles for the whole office.
-- Pixel ratio is capped at 2. If the frame rate stays below 50, the page lowers the resolution in steps to 1. If it then stays below 40, it turns bloom off. `studioOffice.fps` holds the last reading.
+- Pixel ratio is capped at 2. If two readings in a row are below 50 frames a second, the page lowers the resolution by an eighth, down to half. `studioOffice.fps` holds the last reading.
+- Resizing the canvas erases it. Only call `resize()` at the start of a frame, before drawing, as `main.js` does. Resizing after drawing makes the screen flash black.
 - **Not measured yet:** the frame rate on a MacBook Air. The build machine has no graphics card.
 
 ## Later stages

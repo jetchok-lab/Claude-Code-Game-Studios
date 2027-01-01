@@ -13,6 +13,7 @@ import { buildLighting } from './lighting.js';
 import { createCameraRig } from './camera.js';
 
 const MAX_PIXEL_RATIO = 2;
+const MIN_QUALITY = 0.5;
 const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 /** Asks the server which engine the project uses. Unknown means every rack stays dark. */
@@ -69,15 +70,22 @@ async function start() {
   const rig = createCameraRig(canvas);
   Object.assign(office, { camera: rig.camera, controls: rig.controls, goTo: rig.goTo, rig });
 
-  const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+  // High-density screens need fewer edge samples, and they have the most pixels to fill.
+  const samples = window.devicePixelRatio > 1 ? 2 : 4;
+  const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples });
   const composer = new EffectComposer(renderer, target);
   composer.addPass(new RenderPass(scene, rig.camera));
   const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.28, 0.55, 0.82);
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
 
-  let pixelRatio = Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO);
+  // Resizing a canvas erases it. So resize() only runs at the start of a frame, just
+  // before that frame is drawn; anywhere else the screen would flash black.
+  let quality = 1; // share of the full pixel ratio, lowered by adapt()
+  let needsResize = false;
   const resize = () => {
+    needsResize = false;
+    const pixelRatio = Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO) * quality;
     const { innerWidth: w, innerHeight: h } = window;
     renderer.setPixelRatio(pixelRatio);
     renderer.setSize(w, h, false);
@@ -85,10 +93,7 @@ async function start() {
     composer.setSize(w, h);
     rig.resize(w, h);
   };
-  window.addEventListener('resize', () => {
-    pixelRatio = Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO);
-    resize();
-  });
+  window.addEventListener('resize', () => { needsResize = true; });
   resize();
   rig.goTo('all', 0);
 
@@ -117,21 +122,25 @@ async function start() {
     nav.firstElementChild.toggleAttribute('aria-current', true);
   }
 
-  // Lower the resolution in steps if the computer cannot hold about 50 frames a second.
-  const pace = { frames: 0, time: 0 };
+  // Lower the resolution in small steps if the computer cannot hold about 50 frames a
+  // second. Two slow readings in a row are needed, so one hiccup changes nothing.
+  const pace = { frames: 0, time: 0, slow: 0, warmUp: 3 };
   const adapt = (delta) => {
     if (delta > 0.25) return; // tab was in the background
+    if (pace.warmUp > 0) { // start-up is always uneven
+      pace.warmUp -= delta;
+      return;
+    }
     pace.frames += 1;
     pace.time += delta;
     if (pace.time < 2.5) return;
     office.fps = pace.frames / pace.time;
     pace.frames = pace.time = 0;
-    if (office.fps < 50 && pixelRatio > 1) {
-      pixelRatio = Math.max(1, pixelRatio - 0.25);
-      resize();
-    } else if (office.fps < 40 && bloom.enabled) {
-      bloom.enabled = false;
-    }
+    pace.slow = office.fps < 50 ? pace.slow + 1 : 0;
+    if (pace.slow < 2 || quality <= MIN_QUALITY) return;
+    pace.slow = 0;
+    quality = Math.max(MIN_QUALITY, quality - 0.125);
+    needsResize = true;
   };
 
   const clock = new THREE.Clock();
@@ -139,6 +148,8 @@ async function start() {
   let minute = -1;
   renderer.setAnimationLoop(() => {
     const delta = clock.getDelta();
+    adapt(delta);
+    if (needsResize) resize();
     if (!calm.matches) elapsed += Math.min(delta, 0.1);
     for (const tick of office.tickers) tick(elapsed, delta);
     const now = Math.floor(Date.now() / 60000);
@@ -148,7 +159,6 @@ async function start() {
     }
     rig.update(Math.min(delta, 0.1));
     composer.render(delta);
-    adapt(delta);
   });
 
   window.studioOffice = office;

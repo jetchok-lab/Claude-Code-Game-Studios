@@ -33,7 +33,7 @@ export function createMaterials() {
     leather: std('#3d2d33', 0.5, 0.05),
     sofa: std('#3b3852', 0.9, 0),
     ceramic: std('#ffffff', 0.4, 0),
-    leaf: std('#2f6b4b', 0.8, 0, { side: THREE.DoubleSide, flatShading: true }),
+    leaf: std('#2f6b4b', 0.8, 0, { side: THREE.DoubleSide }),
     soil: std('#15100e', 1, 0),
     red: std('#a52a35', 0.5, 0.2),
     // Glass: plain transparency. Transmission would render the scene twice.
@@ -63,6 +63,13 @@ export function frame(x, y, z, rotationY = 0) {
   return new THREE.Matrix4().makeRotationY(rotationY).setPosition(x, y, z);
 }
 
+/** Four-sided leaf with flat faces. Stored normals, because derived ones can glitch edge-on. */
+function facetedCone() {
+  const geometry = new THREE.ConeGeometry(1, 1, 4, 1).toNonIndexed();
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
 export class Kit {
   constructor(materials) {
     this.materials = materials;
@@ -73,7 +80,7 @@ export class Kit {
       ['disc', new THREE.CylinderGeometry(1, 1, 1, 72)],
       ['cone', new THREE.CylinderGeometry(0.45, 1, 1, 18, 1, true)],
       ['sphere', new THREE.IcosahedronGeometry(1, 1)],
-      ['leaf', new THREE.ConeGeometry(1, 1, 4, 1)],
+      ['leaf', facetedCone()],
       ['handle', new THREE.TorusGeometry(1, 0.22, 6, 12)],
       ['plane', new THREE.PlaneGeometry(1, 1)],
     ]);
