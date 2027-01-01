@@ -101,10 +101,6 @@ function buildPods(office) {
     hangingSign(office, `sign:${dept.id}`, x + shift, z + shift, tex.departmentSign(dept.name, dept.jp, dept.color), 1.3, dept.color);
     kit.pool(null, x, 0.06, z, r * 2.3, r * 2.3, dept.color, 0.07);
   }
-  // Programming has one free place on its third bench; a shared dock keeps it from looking like a missing desk.
-  const spot = frame(4.9, 0, -4.1);
-  kit.round('charcoal', spot, 0, 0, 0, 0.9, 1.5, 0.7, 0.03);
-  for (let i = 0; i < 4; i++) kit.box('led', spot, -0.2 + i * 0.13, 1.25, 0.36, 0.06, 0.03, 0.01, null, dim('#268BFF', 0.9));
 }
 
 function buildEngineRoom(office) {

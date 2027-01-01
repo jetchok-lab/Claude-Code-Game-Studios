@@ -12,17 +12,17 @@ export const DEPARTMENTS = [
     color: '#268BFF',
     lead: 'lead-programmer',
     specialists: [
-      // bench 1: general programmers, plus the department's spare desk
+      // bench 1: general programmers, security and analytics
       'gameplay-programmer', 'engine-programmer', 'ai-programmer', 'network-programmer',
-      'tools-programmer', 'ui-programmer', 'security-engineer', null,
+      'tools-programmer', 'ui-programmer', 'security-engineer', 'analytics-engineer',
       // bench 2: Godot, then the start of Unity
       'godot-specialist', 'godot-gdscript-specialist', 'godot-csharp-specialist',
       'godot-shader-specialist', 'godot-gdextension-specialist',
       'unity-specialist', 'unity-dots-specialist', 'unity-shader-specialist',
-      // bench 3: the rest of Unity, then Unreal
+      // bench 3: the rest of Unity, Unreal, and the department's spare desk
       'unity-addressables-specialist', 'unity-ui-specialist',
       'unreal-specialist', 'ue-gas-specialist', 'ue-blueprint-specialist',
-      'ue-replication-specialist', 'ue-umg-specialist',
+      'ue-replication-specialist', 'ue-umg-specialist', null,
     ],
     center: [-1.5, -0.4], radius: 7.9, rotationDeg: 0, benches: 3, toeDeg: 8,
   },
@@ -77,8 +77,8 @@ export const DEPARTMENTS = [
     jp: 'リリース・運用',
     color: '#FF8738',
     lead: 'release-manager',
-    specialists: ['devops-engineer', 'analytics-engineer', null],
-    center: [-7.5, 13.4], radius: 3.9, rotationDeg: 0, benches: 1, toeDeg: 14,
+    specialists: ['devops-engineer', null],
+    center: [-7.5, 13.4], radius: 3.3, rotationDeg: 0, benches: 1, toeDeg: 14,
   },
   {
     id: 'localization',
@@ -92,15 +92,8 @@ export const DEPARTMENTS = [
 ];
 
 /**
- * Agents whose own definition does not settle the department. They have a desk,
- * but the placement is provisional until the owner confirms it.
+ * Agents seated provisionally, as { id: reason }. They have a desk, but the owner has
+ * not confirmed the department. Empty since 2027-01-01, when the owner settled all
+ * seven open cases (recorded in OFFICE-SPEC.md, "Reviewed agent assignments").
  */
-export const PROVISIONAL = {
-  'security-engineer': 'Names no department lead and reports critical findings to technical-director. Seated with the programmers it reviews.',
-  'performance-analyst': 'Reports to technical-director. Seated in QA because it measures quality and does not write game code.',
-  'accessibility-specialist': 'Reports blockers to producer and works with both UX and QA. Seated in QA.',
-  'prototyper': 'Reports to creative-director and technical-director. Seated in Design because it tests design ideas.',
-  'ux-designer': 'Reports to art-director for visual UX and game-designer for gameplay UX. Seated in Design.',
-  'analytics-engineer': 'Reports to technical-director and producer. Seated in Release & Ops.',
-  'live-ops-designer': 'Names no department lead and works with both community-manager and release-manager. Seated in Localization & Community.',
-};
+export const PROVISIONAL = {};

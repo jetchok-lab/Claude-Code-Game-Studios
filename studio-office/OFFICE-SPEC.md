@@ -76,32 +76,36 @@ Steel walkways are at z -9.9 to -8.45, z 7.65 to 9.25, and x 18.3 to 21. Keep th
 
 | Department | Colour | Rug centre (x, z) | Radius | Agents | Spare | Desks |
 |---|---|---|---|---|---|---|
-| Programming | `#268BFF` | -1.5, -0.4 | 7.9 | 23 | 1 | 24 |
+| Programming | `#268BFF` | -1.5, -0.4 | 7.9 | 24 | 1 | 25 |
 | Design | `#20D69A` | -23.2, -2.2 | 4.8 | 6 | 1 | 7 |
 | Art | `#A66BFF` | -7, -14.3 | 3.3 | 2 | 1 | 3 |
 | Audio | `#00D5C8` | 6, -14.3 | 3.3 | 2 | 1 | 3 |
 | Narrative | `#FF568E` | 13.4, -1.5 | 3.9 | 3 | 1 | 4 |
 | QA | `#B6F23A` | -14, 3 | 3.9 | 4 | 1 | 5 |
-| Release & Ops | `#FF8738` | -7.5, 13.4 | 3.9 | 3 | 1 | 4 |
+| Release & Ops | `#FF8738` | -7.5, 13.4 | 3.3 | 2 | 1 | 3 |
 | Localization & Community | `#F5D547` | 3.5, 13.4 | 3.9 | 3 | 1 | 4 |
 
 The three directors sit in the Director Suite and have no spare desk. Programming holds all 15 engine specialists because the three engine leads report through `lead-programmer`.
 
 In a pod the lead sits at the head. Specialists sit in facing pairs, turned 14 degrees towards the lead (8 degrees in Programming).
 
-### Unresolved agent assignments
+### Reviewed agent assignments
 
-Each of these agents has a desk, but its own definition does not settle the department. The owner has not confirmed these seats. To move one, move its id in `roster.js`, run `npm run verify`, and update this file.
+**Unresolved assignments: none.** Seven agents had provisional seats, because their own definitions do not settle a department. The owner decided all seven on 2027-01-01.
 
-| Agent | Seated in | Why it is unclear |
-|---|---|---|
-| `security-engineer` | Programming | Names no department lead; reports critical findings to `technical-director` |
-| `performance-analyst` | QA | Reports to `technical-director` |
-| `accessibility-specialist` | QA | Reports blockers to `producer`; works with UX and QA |
-| `prototyper` | Design | Reports to `creative-director` and `technical-director` |
-| `ux-designer` | Design | Reports to `art-director` for visual UX and `game-designer` for gameplay UX |
-| `analytics-engineer` | Release & Ops | Reports to `technical-director` and `producer` |
-| `live-ops-designer` | Localization & Community | Names no department lead; works with community and release |
+| Agent | Department | Status | Why it was unclear |
+|---|---|---|---|
+| `security-engineer` | Programming | Confirmed | Names no department lead; reports critical findings to `technical-director` |
+| `performance-analyst` | QA | Confirmed | Reports to `technical-director` |
+| `accessibility-specialist` | QA | Confirmed | Reports blockers to `producer`; works with UX and QA |
+| `prototyper` | Design | Confirmed | Reports to `creative-director` and `technical-director` |
+| `ux-designer` | Design | Confirmed | Reports to `art-director` for visual UX and `game-designer` for gameplay UX |
+| `analytics-engineer` | Programming | Moved from Release & Ops, confirmed | Reports to `technical-director` and `producer` |
+| `live-ops-designer` | Localization & Community | Confirmed | Names no department lead; works with community and release |
+
+Why `analytics-engineer` moved: it owns telemetry architecture, event tracking, data pipelines and player behaviour analytics, which fits Programming. It still works closely with the producer, Design and Release & Ops.
+
+To move an agent, move its id in `roster.js`, run `npm run verify`, and update this file. If a new agent's department is unclear, add it to `PROVISIONAL` in `roster.js` and list it here until the owner decides. Programming's three benches are full, so another agent there needs a fourth bench or a larger rug.
 
 ## Desks
 
@@ -111,7 +115,7 @@ Each of these agents has a desk, but its own definition does not settle the depa
 |---|---|
 | `id`, `role`, `department` | `role` is `director`, `lead`, `specialist`, `spare`, `owner` or `utility` |
 | `agent` | Agent id, or `null` for spare, owner and utility desks |
-| `provisional` | `true` for the seven agents above |
+| `provisional` | `true` while an agent is listed in `PROVISIONAL` in `roster.js`; currently `false` for every desk |
 | `position`, `seat` | World positions (`Vector3`) of the desk centre and chair, at floor level |
 | `facing`, `rotationY` | Direction the sitter looks. `facing = (-sin r, 0, -cos r)` |
 | `anchor`, `seatAnchor` | Empty objects `desk:<id>` and `seat:<id>`; attach characters to these |
@@ -138,7 +142,7 @@ screen.update();
 | `tools-programmer` | specialist | programming | -6.06, 0.00, -2.57 | -98 | 0.99, 0.14 | 1 |
 | `ui-programmer` | specialist | programming | -4.88, 0.00, -2.57 | 98 | -0.99, 0.14 | 1 |
 | `security-engineer` | specialist | programming | -6.06, 0.00, -4.45 | -98 | 0.99, 0.14 | 1 |
-| `spare-programming` | spare | programming | -4.88, 0.00, -4.45 | 98 | -0.99, 0.14 | 1 |
+| `analytics-engineer` | specialist | programming | -4.88, 0.00, -4.45 | 98 | -0.99, 0.14 | 1 |
 | `godot-specialist` | specialist | programming | -2.09, 0.00, 1.20 | -98 | 0.99, 0.14 | 1 |
 | `godot-gdscript-specialist` | specialist | programming | -0.91, 0.00, 1.20 | 98 | -0.99, 0.14 | 1 |
 | `godot-csharp-specialist` | specialist | programming | -2.09, 0.00, -0.68 | -98 | 0.99, 0.14 | 1 |
@@ -154,6 +158,7 @@ screen.update();
 | `ue-blueprint-specialist` | specialist | programming | 1.88, 0.00, -2.57 | -98 | 0.99, 0.14 | 1 |
 | `ue-replication-specialist` | specialist | programming | 3.06, 0.00, -2.57 | 98 | -0.99, 0.14 | 1 |
 | `ue-umg-specialist` | specialist | programming | 1.88, 0.00, -4.45 | -98 | 0.99, 0.14 | 1 |
+| `spare-programming` | spare | programming | 3.06, 0.00, -4.45 | 98 | -0.99, 0.14 | 1 |
 | `game-designer` | lead | design | -23.20, 0.00, 0.45 | 0 | 0.00, -1.00 | 2 |
 | `systems-designer` | specialist | design | -23.87, 0.00, -1.49 | -104 | 0.97, 0.24 | 1 |
 | `level-designer` | specialist | design | -22.53, 0.00, -1.49 | 104 | -0.97, 0.24 | 1 |
@@ -176,10 +181,9 @@ screen.update();
 | `performance-analyst` | specialist | qa | -14.26, 0.00, 2.33 | 194 | 0.24, 0.97 | 1 |
 | `accessibility-specialist` | specialist | qa | -16.19, 0.00, 3.67 | -14 | 0.24, -0.97 | 1 |
 | `spare-qa` | spare | qa | -16.19, 0.00, 2.33 | 194 | 0.24, 0.97 | 1 |
-| `release-manager` | lead | release | -7.50, 0.00, 15.09 | 0 | 0.00, -1.00 | 2 |
-| `devops-engineer` | specialist | release | -8.17, 0.00, 13.14 | -104 | 0.97, 0.24 | 1 |
-| `analytics-engineer` | specialist | release | -6.83, 0.00, 13.14 | 104 | -0.97, 0.24 | 1 |
-| `spare-release` | spare | release | -8.17, 0.00, 11.21 | -104 | 0.97, 0.24 | 1 |
+| `release-manager` | lead | release | -7.50, 0.00, 14.12 | 0 | 0.00, -1.00 | 2 |
+| `devops-engineer` | specialist | release | -8.17, 0.00, 12.18 | -104 | 0.97, 0.24 | 1 |
+| `spare-release` | spare | release | -6.83, 0.00, 12.18 | 104 | -0.97, 0.24 | 1 |
 | `localization-lead` | lead | localization | 5.19, 0.00, 13.40 | 90 | -1.00, -0.00 | 2 |
 | `community-manager` | specialist | localization | 3.24, 0.00, 14.07 | -14 | 0.24, -0.97 | 1 |
 | `live-ops-designer` | specialist | localization | 3.24, 0.00, 12.73 | 194 | 0.24, 0.97 | 1 |
@@ -204,9 +208,9 @@ Repeated furniture is merged into `InstancedMesh` objects, so a single chair or 
 
 ## Engine racks
 
-**Selected engine: none.** On 2027-01-01 `project.yaml` had no `engine.name`, and `.claude/docs/technical-preferences.md` still said "TO BE CONFIGURED". All three racks are dark.
+**Selected engine: Godot**, set by the owner on 2027-01-01 as `engine.name` in the root `project.yaml`. The Godot rack glows cyan; Unity and Unreal are dark. Only the name is set: version, language and specialists are for `/setup-engine`.
 
-`GET /api/engine` returns `{ name, source, rack }`. It looks in `project.local.yaml`, then `project.yaml`, then `technical-preferences.md`, the same order as `_yh_engine_name` in `.claude/hooks/yaml-helper.sh`. Once `/setup-engine` has run, reload the page and the matching rack lights cyan. The Web engine has no rack, so all three stay dark.
+`GET /api/engine` returns `{ name, source, rack }`. It looks in `project.local.yaml`, then `project.yaml`, then `technical-preferences.md`, the same order as `_yh_engine_name` in `.claude/hooks/yaml-helper.sh`. After the engine changes, reload the page and the matching rack lights cyan. The Web engine has no rack, so all three stay dark.
 
 ## Colours and materials
 
