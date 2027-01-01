@@ -24,7 +24,9 @@ export const DEPARTMENTS = [
       'unreal-specialist', 'ue-gas-specialist', 'ue-blueprint-specialist',
       'ue-replication-specialist', 'ue-umg-specialist', null,
     ],
-    center: [-1.5, -0.4], radius: 7.9, rotationDeg: 0, benches: 3, toeDeg: 8,
+    center: [-1.5, -0.4], radius: 9.1, rotationDeg: 0, benches: 3, toeDeg: 8,
+    // Walking room, in units: between benches, across their middle, and in front of the lead.
+    aisle: 1.6, crossAisle: 1.3, leadGap: 1.3, offset: 1.15,
   },
   {
     id: 'design',
@@ -42,7 +44,7 @@ export const DEPARTMENTS = [
     color: '#A66BFF',
     lead: 'art-director',
     specialists: ['technical-artist', null],
-    center: [-7, -14.3], radius: 3.3, rotationDeg: 90, benches: 1, toeDeg: 14,
+    center: [-7, -15], radius: 3.3, rotationDeg: 90, benches: 1, toeDeg: 14,
   },
   {
     id: 'audio',
@@ -51,7 +53,7 @@ export const DEPARTMENTS = [
     color: '#00D5C8',
     lead: 'audio-director',
     specialists: ['sound-designer', null],
-    center: [6, -14.3], radius: 3.3, rotationDeg: 0, benches: 1, toeDeg: 14,
+    center: [6, -15], radius: 3.3, rotationDeg: 0, benches: 1, toeDeg: 14,
   },
   {
     id: 'narrative',
@@ -69,7 +71,7 @@ export const DEPARTMENTS = [
     color: '#B6F23A',
     lead: 'qa-lead',
     specialists: ['qa-tester', 'performance-analyst', 'accessibility-specialist', null],
-    center: [-14, 3], radius: 3.9, rotationDeg: 90, benches: 1, toeDeg: 14,
+    center: [-15.5, 3.6], radius: 3.9, rotationDeg: 90, benches: 1, toeDeg: 14,
   },
   {
     id: 'release',
@@ -78,7 +80,7 @@ export const DEPARTMENTS = [
     color: '#FF8738',
     lead: 'release-manager',
     specialists: ['devops-engineer', null],
-    center: [-7.5, 13.4], radius: 3.3, rotationDeg: 0, benches: 1, toeDeg: 14,
+    center: [-7.5, 14.6], radius: 3.3, rotationDeg: 0, benches: 1, toeDeg: 14,
   },
   {
     id: 'localization',
@@ -87,7 +89,7 @@ export const DEPARTMENTS = [
     color: '#F5D547',
     lead: 'localization-lead',
     specialists: ['community-manager', 'live-ops-designer', null],
-    center: [3.5, 13.4], radius: 3.9, rotationDeg: 90, benches: 1, toeDeg: 14,
+    center: [3.5, 14.4], radius: 3.9, rotationDeg: 90, benches: 1, toeDeg: 14,
   },
 ];
 

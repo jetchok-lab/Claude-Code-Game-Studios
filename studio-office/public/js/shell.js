@@ -54,12 +54,21 @@ const METAL_FLOORS = [
   [-30, -14.5, 9.25, 20],
 ];
 
+const RING_WIDTH = 1.5;
+
 function buildFloor({ scene, kit, materials }) {
   addMerged(scene, 'floor-slab', [
     tiledBox(0, -ROOM.slabThickness, 0, ROOM.width + 1, ROOM.slabThickness - 0.02, ROOM.depth + 1, 6),
   ], materials.concrete);
   addMerged(scene, 'floor-walnut', [floorArea([-HALF_W, HALF_W, -HALF_D, HALF_D], 0, 8)], materials.floorWood, { cast: false });
   addMerged(scene, 'floor-metal', METAL_FLOORS.map((area) => floorArea(area, 0.012, 4)), materials.floorMetal, { cast: false });
+  // Ring walkway around the largest pod, joining the straight ones.
+  const hub = DEPARTMENTS[0];
+  const ring = new THREE.RingGeometry(hub.radius, hub.radius + RING_WIDTH, 96).rotateX(-Math.PI / 2);
+  ring.translate(hub.center[0], 0.016, hub.center[1]);
+  const at = ring.attributes.position;
+  for (let i = 0; i < at.count; i++) ring.attributes.uv.setXY(i, at.getX(i) / 4, -at.getZ(i) / 4);
+  addMerged(scene, 'floor-ring', [ring], materials.floorMetal, { cast: false });
 
   // Steel trim on the two cut edges, with an underside glow so the slab reads as floating.
   kit.box('steel', null, 0, -0.5, HALF_D + 0.55, ROOM.width + 1.3, 0.55, 0.14);
@@ -174,7 +183,7 @@ function buildServices({ kit }) {
 }
 
 // Placed so that, in the default view, no column or beam crosses a pod.
-export const COLUMNS = [[-12.4, -8.6], [4.2, -8.6], [-17.6, 8.4], [12.2, 8.4]];
+export const COLUMNS = [[-12.4, -8.6], [5.6, -9.8], [-17.6, 8.4], [13.2, 8.6]];
 
 /** Columns and exposed beams. There is no ceiling, so the camera sees in. */
 function buildFrame({ kit, scene, materials }) {
@@ -195,12 +204,12 @@ function buildFrame({ kit, scene, materials }) {
     beam(x, z, 2.6, true); // cut beam ends
     beam(x, z, 2.6, false);
   }
-  for (const x of [-12.4, 4.2]) beam(x, (-HALF_D - 8.6) / 2, HALF_D - 8.6, false);
+  for (const [x, z] of COLUMNS.slice(0, 2)) beam(x, (-HALF_D + z) / 2, HALF_D + z, false);
   beam((-HALF_W - 17.6) / 2, 8.4, HALF_W - 17.6, true);
   for (const x of [-26, -19, 12.4]) beam(x, -HALF_D + 1, 2, false); // stubs on the back wall
   for (const z of [-14, -3]) beam(-HALF_W + 1, z, 2, true);
 
-  for (const [x, z, drop] of [[-12.2, -13, 1.2], [4.4, -12, 0.9], [-22, 8.5, 1], [12.4, 9.4, 1.3]]) { // loose cables
+  for (const [x, z, drop] of [[-12.2, -13, 1.2], [5.8, -12, 0.9], [-22, 8.5, 1], [13.4, 9.5, 1.3]]) { // loose cables
     kit.cyl('black', null, x, H - drop, z, 0.025, drop);
     kit.cyl('black', null, x + 0.16, H - drop * 0.6, z + 0.1, 0.02, drop * 0.6);
   }

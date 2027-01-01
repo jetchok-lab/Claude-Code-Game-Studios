@@ -62,6 +62,55 @@ DEPARTMENTS.forEach((a, i) => DEPARTMENTS.slice(i + 1).forEach((b) => {
   if (gap < 0) problems.push(`rugs overlap: ${a.id} / ${b.id}`);
 }));
 
+// Walk test: flood-fill the floor with a 0.9-wide walker and check that it gets behind every chair.
+const WALKER = 0.45;
+const STEP = 0.15;
+const cols = Math.round(ROOM.width / STEP);
+const rowsZ = Math.round(ROOM.depth / STEP);
+const distanceTo = (quad, x, z) => {
+  let inside = true;
+  let best = Infinity;
+  for (let i = 0; i < 4; i++) {
+    const [ax, az] = quad[i];
+    const [bx, bz] = quad[(i + 1) % 4];
+    const [dx, dz] = [bx - ax, bz - az];
+    if (dx * (z - az) - dz * (x - ax) > 0) inside = false;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)));
+    best = Math.min(best, Math.hypot(x - ax - t * dx, z - az - t * dz));
+  }
+  return inside ? 0 : best;
+};
+const cell = (x, z) => Math.floor((z + ROOM.depth / 2) / STEP) * cols + Math.floor((x + ROOM.width / 2) / STEP);
+const open = new Uint8Array(cols * rowsZ).fill(1);
+const solids = desks.flatMap((desk) => {
+  // Desk top and chair separately: the space beside a chair is walkable.
+  const c = Math.cos(desk.rotationY);
+  const s = Math.sin(desk.rotationY);
+  const quad = (w, z0, z1) => [[-w, z0], [-w, z1], [w, z1], [w, z0]]
+    .map(([x, z]) => [desk.position.x + x * c + z * s, desk.position.z - x * s + z * c]).reverse();
+  return [quad(desk.width / 2, -desk.depth / 2, desk.depth / 2), quad(0.4, desk.depth / 2, desk.depth / 2 + 0.9)];
+});
+for (let r = 0; r < rowsZ; r++) {
+  for (let c = 0; c < cols; c++) {
+    const x = (c + 0.5) * STEP - ROOM.width / 2;
+    const z = (r + 0.5) * STEP - ROOM.depth / 2;
+    if (Math.abs(x) > ROOM.width / 2 - WALKER || Math.abs(z) > ROOM.depth / 2 - WALKER
+      || solids.some((quad) => distanceTo(quad, x, z) < WALKER)) open[r * cols + c] = 0;
+  }
+}
+const queue = [cell(-20, 8.4)]; // the front walkway
+open[queue[0]] = 2;
+while (queue.length) {
+  const i = queue.pop();
+  for (const n of [i - 1, i + 1, i - cols, i + cols]) if (open[n] === 1) { open[n] = 2; queue.push(n); }
+}
+for (const desk of desks) {
+  const back = desk.depth / 2 + 0.9 + WALKER + STEP;
+  if (open[cell(desk.position.x - desk.facing.x * back, desk.position.z - desk.facing.z * back)] !== 2) {
+    problems.push(`no walking room behind the chair: ${desk.id}`);
+  }
+}
+
 const count = (role) => desks.filter((desk) => desk.role === role).length;
 console.log(`agents: ${agents.length}, agent desks: ${seated.size}, spare desks: ${count('spare')}, other desks: ${count('owner') + count('utility')}`);
 for (const dept of DEPARTMENTS) {

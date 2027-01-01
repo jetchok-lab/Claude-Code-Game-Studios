@@ -29,7 +29,7 @@ export const PALETTE = {
 /** Rectangular areas: [minX, maxX, minZ, maxZ]. */
 export const ZONES = {
   directors: { name: 'Director Suite', bounds: [-30, -13, -20, -10] },
-  pods: { name: 'Department Pods', bounds: [-28, 17.7, -17.6, 17.3] },
+  pods: { name: 'Department Pods', bounds: [-28, 17.3, -18.3, 18.3] },
   engine: { name: 'Engine Room', bounds: [21, 30, -9, 5.4] },
   war: { name: 'War Room', bounds: [15.5, 30, -20, -10] },
   lounge: { name: 'Playtest Lounge', bounds: [14, 30, 7, 20] },

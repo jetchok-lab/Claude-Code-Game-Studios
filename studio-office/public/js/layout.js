@@ -44,14 +44,15 @@ function layoutPod(dept) {
   const { width, depth } = DESK_SIZE.specialist;
   const rowPitch = width * Math.cos(toe) + depth * Math.sin(toe) + 0.08;
   const halfGap = (depth / 2) * Math.cos(toe) + (width / 2) * Math.sin(toe) + 0.05;
-  const benchPitch = 2 * (halfGap + depth / 2 + CHAIR_GAP + 0.42) + 0.1;
+  const { aisle = 0, crossAisle = 0, leadGap = 0.45, offset = 0 } = dept;
+  const benchPitch = 2 * (halfGap + depth / 2 + CHAIR_GAP + 0.42) + aisle; // chair back to chair back
   const perBench = Math.ceil(dept.specialists.length / dept.benches / 2) * 2;
   const rows = perBench / 2;
 
   // Centre bench + gap + lead desk + lead chair on the rug.
-  const benchLength = rows * rowPitch;
-  const total = benchLength + 0.45 + DESK_SIZE.lead.depth + 0.95;
-  const start = -total / 2;
+  const benchLength = rows * rowPitch + crossAisle;
+  const total = benchLength + leadGap + DESK_SIZE.lead.depth + 0.95;
+  const start = -total / 2 + offset;
 
   const spin = dept.rotationDeg * RAD;
   const toWorld = (lx, lz) => [
@@ -59,7 +60,7 @@ function layoutPod(dept) {
     dept.center[1] - lx * Math.sin(spin) + lz * Math.cos(spin),
   ];
 
-  const [leadX, leadZ] = toWorld(0, start + benchLength + 0.45 + DESK_SIZE.lead.depth / 2);
+  const [leadX, leadZ] = toWorld(0, start + benchLength + leadGap + DESK_SIZE.lead.depth / 2);
   const desks = [makeDesk(dept.lead, 'lead', dept.id, leadX, 0, leadZ, spin)];
 
   dept.specialists.forEach((agent, index) => {
@@ -68,7 +69,7 @@ function layoutPod(dept) {
     const row = rows - 1 - Math.floor(seat / 2); // first ids sit nearest the lead
     const side = seat % 2 === 0 ? -1 : 1;
     const lx = (bench - (dept.benches - 1) / 2) * benchPitch + side * halfGap;
-    const lz = start + (row + 0.5) * rowPitch;
+    const lz = start + (row + 0.5) * rowPitch + (row >= rows / 2 ? crossAisle : 0);
     const [x, z] = toWorld(lx, lz);
     desks.push(makeDesk(
       agent ?? `spare-${dept.id}`, agent ? 'specialist' : 'spare', dept.id,
@@ -86,6 +87,6 @@ export function computeDesks() {
     ...directors,
     ...DEPARTMENTS.flatMap(layoutPod),
     makeDesk('owner', 'owner', 'entrance', -18.6, 0, 14.4, 0),
-    makeDesk('engine-maintenance', 'utility', 'engine', 28.3, 0, 0.6, 90 * RAD),
+    makeDesk('engine-maintenance', 'utility', 'engine', 27.3, 0, 0.6, 90 * RAD),
   ];
 }

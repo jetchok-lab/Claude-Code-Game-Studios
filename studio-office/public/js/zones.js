@@ -97,7 +97,7 @@ function buildPods(office) {
     const [x, z] = dept.center;
     const r = dept.radius;
     // In the default view this hangs just above the back edge of the rug, so it hides no desks.
-    const shift = 4 - 0.78 * r;
+    const shift = 4.2 - 0.92 * r;
     hangingSign(office, `sign:${dept.id}`, x + shift, z + shift, tex.departmentSign(dept.name, dept.jp, dept.color), 1.3, dept.color);
     kit.pool(null, x, 0.06, z, r * 2.3, r * 2.3, dept.color, 0.07);
   }
@@ -435,7 +435,7 @@ function buildDetails(office) {
   // Back wall, between Art and Audio
   vendingMachine(office, BACK, -2.4, 0.6, PALETTE.cyan);
   vendingMachine(office, BACK, -1.0, 0.6, PALETTE.magenta);
-  wallClock(office, BACK, 1.2, 2.3);
+  wallClock(office, BACK, 0.45, 2.3);
   neonSign(office, BACK, '電脳工房', PALETTE.cyan, -0.5, 3.75, 0.1, 0.95);
   // Back wall, right of Audio: printer, cooler, poster
   const printer = within(BACK, 12.1, 0, 0.75);
