@@ -18,7 +18,7 @@ Read this file before changing anything in `studio-office/`, and update it in th
 cd studio-office
 npm start        # http://localhost:4000, needs Node 18+ and internet access for Three.js
 npm run org      # rebuilds org.json from the agent files and prints the roster
-npm run verify   # desks, overlaps, walking room, org.json, nav.json routes, engine setting
+npm run verify   # desks, looks, overlaps, walking room, org.json, nav.json routes, engine setting
 node scripts/verify-office.mjs --table   # prints the desk table below
 ```
 
@@ -43,13 +43,16 @@ node scripts/verify-office.mjs --table   # prints the desk table below
 | `public/js/zones.js` | The six areas and the details between them |
 | `public/js/lighting.js` | Real lights, shadows, reflections |
 | `public/js/camera.js` | Camera, orbit limits, preset transitions |
-| `screenshots/` | `overview.jpg` is stage 1; `people.jpg` is the Programming pod at stage 2 |
+| `screenshots/` | `overview.jpg` is stage 1; `people.jpg` is the Programming pod and `line-up.jpg` shows 21 of the people at stage 2 |
 | `public/agents.js` | **The API for controlling people.** Knows nothing about meshes |
 | `public/js/cast.js` | Runs each person: sitting, standing up, walking, chairs, idle habits |
 | `public/js/poses.js` | Every pose and gesture as numbers, no Three.js |
 | `public/js/people.js` | Draws the people: bones, arm and leg bending, instancing |
-| `public/js/people-geometry.js` | Body parts, clothing, hair, accessories |
-| `public/js/appearance.js` | Look of each person, seeded by agent id |
+| `public/js/people-geometry.js` | Body parts and the register of every shape |
+| `public/js/people-clothes.js` | Tops, trousers, sleeves, shoes, bags and badges |
+| `public/js/people-hair.js` | Hairstyles, hats, glasses, headphones |
+| `public/js/people-shapes.js` | Modelling helpers and the skull outline that head items fit |
+| `public/js/appearance.js` | Who wears what: wardrobes, palette, casting. No Three.js |
 | `public/js/navigation.js` | Walking map and path finding, no Three.js |
 | `public/js/labels.js` | Name labels, speech bubbles, symbols |
 | `public/js/test-panel.js` | The hidden panel behind the T key |
@@ -248,8 +251,12 @@ A new order interrupts the old one safely at any moment. When every agent has be
 ### Looks
 
 - About 2.1 units tall, height varied by 5% either way. At most 1,500 triangles each; `people.js` logs an error above that.
-- Appearance depends only on the agent id, tier, department and desk order, so it never changes between reloads.
-- Directors: dark blazer, tie, gold pin. Leads: technical jacket or blazer, lit badge, headset or earpiece. Specialists: hoodie, sweater or utility jacket with a personal item. Engine specialists: engineer jacket or hoodie with a lit shoulder patch.
+- **One studio, 49 individuals.** Everybody shares the same build, palette (`CLOTH`, 18 muted colours in matched `COMBOS`) and department details. They differ in top (18 kinds), trousers (6), hairstyle (18), hair colour, hat, glasses, headphones, bag, height, shoulders, hips and limbs.
+- `WARDROBES` in `appearance.js` says what each role picks from. Directors: blazers, roll-necks, long coats, gold pin. Leads: layered jackets and a lit badge. Programming: hoodies, technical jackets, headphones. Engine specialists: utility and cargo wear with a lit shoulder patch. Design, art and narrative: haori, cardigans, knits, dungarees, berets, scarves. QA and release: utility jackets, vests, cargo trousers, tool pouches, headsets. Localization: smart casual with lanyards.
+- Presentation is mixed on purpose: about 22 feminine, 20 masculine and 7 neutral.
+- `dressStudio()` dresses people in desk order. Each agent id seeds 60 candidate looks, and the one least like everybody already dressed wins. There is no randomness, so looks never change between restarts. Moving a desk or changing the roster or wardrobes can change the looks of the people after it in desk order.
+- `npm run verify` fails if two people look too much alike.
+- To add a garment, hairstyle or hat, add its shape to `GARMENTS`, `HAIR` or `HEADWEAR`, then name it in a wardrobe. Keep tops clear of the legs with `hem()`.
 - Everybody has the department colour on one sleeve and one cuff. Engine specialists also wear the engine's colour: Godot `#4f9fd8`, Unity `#b9c2d0`, Unreal `#c98a55`. The palette had no engine colours, so these were added.
 - People cast a soft blob shadow and never trigger a shadow refresh.
 
@@ -327,8 +334,8 @@ Japanese text uses system fonts: Hiragino on macOS, Yu Gothic or Meiryo on Windo
 
 ## Performance
 
-- Measured in headless Chromium: about 308 draw calls and 307,000 triangles for the whole office, of which the 49 people are 51 draw calls.
-- Animating all 49 people takes about 0.12 ms of processor time a frame on the build machine. Each body part is one `InstancedMesh` shared by everybody.
+- Measured in headless Chromium: about 399 draw calls and 306,000 triangles for the whole office. The 49 people are 142 of those draw calls, one for each kind of body part, garment or accessory.
+- Animating all 49 people takes about 0.13 ms of processor time a frame on the build machine. Each body part is one `InstancedMesh` shared by everybody.
 - Pixel ratio is capped at 2. If two readings in a row are below 50 frames a second, the page lowers the resolution by an eighth, down to half. `studioOffice.fps` holds the last reading.
 - Resizing the canvas erases it. Only call `resize()` at the start of a frame, before drawing, as `main.js` does. Resizing after drawing makes the screen flash black.
 - **Not measured yet:** the frame rate on a MacBook Air. The build machine has no graphics card.

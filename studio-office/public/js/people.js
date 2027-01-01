@@ -1,7 +1,7 @@
 // Draws the people. Each body part is one InstancedMesh shared by everybody, and each
 // person is a set of bone matrices solved from a pose (see poses.js).
 import * as THREE from 'three';
-import { BODY, part, triangles } from './people-geometry.js';
+import { BODY, hasPart, part, triangles } from './people-geometry.js';
 import { partsOf } from './appearance.js';
 import { P } from './poses.js';
 import { glowTexture } from './textures.js';
@@ -32,6 +32,7 @@ const _pole = new THREE.Vector3();
 const _bend = new THREE.Vector3();
 const _mid = new THREE.Vector3();
 const _one = new THREE.Vector3(1, 1, 1);
+const WIDTH_AND_DEPTH = [0, 1, 2, 8, 9, 10]; // the x and z axes inside a matrix
 const HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0);
 
 const rotate = (matrix, x, y, z) => matrix.multiply(_m.makeRotationFromEuler(_e.set(x, y, z, 'YXZ')));
@@ -62,7 +63,7 @@ function limb(upper, lower, joint, target, l1, l2, pole, side) {
 }
 
 export class People {
-  /** `designs` come from designPerson(). Nothing is created per frame after this. */
+  /** `designs` come from dressStudio(). Nothing is created per frame after this. */
   constructor(scene, materials, designs) {
     const cloth = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0, side: THREE.DoubleSide });
     cloth.name = 'people';
@@ -75,16 +76,16 @@ export class People {
     const tint = new THREE.Color();
 
     this.members = designs.map((design) => {
-      const pieces = [...partsOf(design), ...PROPS];
+      const pieces = [...partsOf(design, hasPart), ...PROPS];
       const total = pieces.reduce((sum, piece) => sum + triangles(piece.shape), 0);
       if (total > MAX_TRIANGLES) console.error(`${design.id} has ${total} triangles; the limit is ${MAX_TRIANGLES}`);
       const bones = BONES.map(() => new THREE.Matrix4());
       const member = { design, bones, pieces: [], triangles: total, folder: null, mug: null };
-      for (const { shape, bone, color, material, strength } of pieces) {
+      for (const { shape, bone, color, material, strength, wide = 1 } of pieces) {
         const key = `${shape}|${material}`;
         if (!buckets.has(key)) buckets.set(key, { shape, material, colors: [] });
         const bucket = buckets.get(key);
-        const piece = { bucket, index: bucket.colors.length, bone: BONES.indexOf(bone) };
+        const piece = { bucket, index: bucket.colors.length, bone: BONES.indexOf(bone), wide };
         bucket.colors.push(tint.set(color).multiplyScalar(strength).clone());
         member.pieces.push(piece);
         if (shape === 'folder' || shape === 'mug') member[shape] = piece;
@@ -165,7 +166,13 @@ export class People {
 
     const root = _root.makeRotationY(yaw).setPosition(x, y + pose[P.hop], z).scale(_v.setScalar(design.height));
     for (const bone of bones) bone.premultiply(root);
-    for (const { bucket, index, bone } of member.pieces) bones[bone].toArray(bucket.mesh.instanceMatrix.array, index * 16);
+    for (const { bucket, index, bone, wide } of member.pieces) {
+      const { array } = bucket.mesh.instanceMatrix;
+      const at = index * 16;
+      bones[bone].toArray(array, at);
+      if (wide === 1) continue;
+      for (const i of WIDTH_AND_DEPTH) array[at + i] *= wide; // thicker or slimmer, same length
+    }
   }
 
   /** Call once per frame after placing everybody. */

@@ -2,7 +2,7 @@
 // other. agents.js gives the orders; poses.js and people.js do the drawing.
 import * as THREE from 'three';
 import { floorHeight } from './config.js';
-import { designPerson, randomFrom, seedFrom } from './appearance.js';
+import { dressStudio, randomFrom, seedFrom } from './appearance.js';
 import { People } from './people.js';
 import { CHEER_SECONDS, GESTURES, P, POSES, POSE_SIZE, ease, holdFolder, talk } from './poses.js';
 import { NavMap, standingSpots } from './navigation.js';
@@ -292,7 +292,6 @@ export class Cast {
     this.now = 0;
     this.still = false; // true when the viewer asked for reduced motion
     const departments = new Map(office.departments.map((d) => [d.id, d]));
-    const order = new Map();
     const seated = [];
     for (const agent of org.agents) {
       if (office.desks.has(agent.deskId)) seated.push(agent);
@@ -300,11 +299,7 @@ export class Cast {
     }
     const deskOrder = [...office.desks.keys()];
     seated.sort((a, b) => deskOrder.indexOf(a.deskId) - deskOrder.indexOf(b.deskId));
-    const designs = seated.map((agent) => {
-      const n = order.get(agent.department) ?? 0;
-      order.set(agent.department, n + 1);
-      return designPerson(agent, { color: departments.get(agent.department)?.color ?? '#D9A94E', order: n });
-    });
+    const designs = dressStudio(seated, (id) => departments.get(id)?.color ?? '#D9A94E');
     this.people = new People(office.scene, office.materials, designs);
     this.actors = new Map(seated.map((agent, i) => [agent.id, new Actor(this, agent, office.desks.get(agent.deskId), this.people.members[i])]));
     for (const actor of this.actors.values()) this.people.tint(actor.member, 'mug', actor.desk.mug.color);
