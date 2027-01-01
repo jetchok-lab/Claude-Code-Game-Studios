@@ -7,7 +7,7 @@ import { frame } from './kit.js';
 import { COLUMNS, DOOR } from './shell.js';
 import * as tex from './textures.js';
 import {
-  addPanel, addScreen, glassWall, hangingSign, mug, neonSign, officeChair, plant,
+  KUALA_LUMPUR, addPanel, addScreen, glassWall, hangingSign, mug, neonSign, officeChair, plant,
   posterOn, vendingMachine, wallClock, within, workstation,
 } from './furniture.js';
 
@@ -435,8 +435,9 @@ function buildDetails(office) {
   // Back wall, between Art and Audio
   vendingMachine(office, BACK, -2.4, 0.6, PALETTE.cyan);
   vendingMachine(office, BACK, -1.0, 0.6, PALETTE.magenta);
-  wallClock(office, BACK, 0.45, 2.3);
-  neonSign(office, BACK, '電脳工房', PALETTE.cyan, -0.5, 3.75, 0.1, 0.95);
+  wallClock(office, BACK, 0.42, 3);
+  wallClock(office, BACK, 0.42, 2.26, PALETTE.amber, KUALA_LUMPUR);
+  neonSign(office, BACK, '電脳工房', PALETTE.cyan, -1.45, 3.9, 0.1, 0.95);
   // Back wall, right of Audio: printer, cooler, poster
   const printer = within(BACK, 12.1, 0, 0.75);
   kit.round('charcoal', printer, 0, 0, 0, 1.2, 0.8, 0.9, 0.03);

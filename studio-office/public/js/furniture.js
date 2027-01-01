@@ -222,10 +222,13 @@ export function vendingMachine(office, parent, x, z, accent) {
   office.kit.pool(m, 0, 0.05, 1.25, 2.3, 2.3, accent, 0.3);
 }
 
-/** Wall clock. Shows Tokyo time, repainted once a minute. */
-export function wallClock(office, parent, x, y, color = PALETTE.cyan) {
+const TOKYO = { timeZone: 'Asia/Tokyo', label: '東京 TOKYO' };
+export const KUALA_LUMPUR = { timeZone: 'Asia/Kuala_Lumpur', label: 'KUALA LUMPUR' };
+
+/** Wall clock showing the real time in a city, repainted once a minute. */
+export function wallClock(office, parent, x, y, color = PALETTE.cyan, { timeZone, label } = TOKYO) {
   office.kit.round('black', parent, x, y - 0.33, 0.07, 1.5, 0.66, 0.12, 0.04);
-  const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit' });
+  const time = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit' });
   const paint = (ctx) => {
     const { width, height } = ctx.canvas;
     ctx.fillStyle = '#070a12';
@@ -236,9 +239,9 @@ export function wallClock(office, parent, x, y, color = PALETTE.cyan) {
     ctx.font = `700 ${height * 0.6}px ui-monospace, Menlo, Consolas, monospace`;
     ctx.fillText(time.format(new Date()), width / 2, height * 0.42);
     ctx.font = `600 ${height * 0.2}px ${tex.JP_FONT}`;
-    ctx.fillText('東京 TOKYO', width / 2, height * 0.84);
+    ctx.fillText(label, width / 2, height * 0.84);
   };
-  const screen = addScreen(office, 'clock', within(parent, x, y, 0.135), 1.38, 0.55, { paint, brightness: 1.1 });
+  const screen = addScreen(office, `clock:${timeZone}`, within(parent, x, y, 0.135), 1.38, 0.55, { paint, brightness: 1.1 });
   office.clocks.push(() => { paint(screen.ctx); screen.update(); });
 }
 

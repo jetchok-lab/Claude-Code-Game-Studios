@@ -248,7 +248,7 @@ Materials are in `createMaterials()` in `kit.js`. Some surfaces are lighter than
 
 ## Text
 
-Japanese text uses system fonts: Hiragino on macOS, Yu Gothic or Meiryo on Windows, Noto or IPA on Linux. Posters are original and show no real games or brands. Wall clocks show the real time in Tokyo; they are the only thing that changes besides the rain.
+Japanese text uses system fonts: Hiragino on macOS, Yu Gothic or Meiryo on Windows, Noto or IPA on Linux. Posters are original and show no real games or brands. Wall clocks show real time: Tokyo by the vending machines and above the bookshelf, and Kuala Lumpur (the owner's time) below the first one. They are the only thing that changes besides the rain.
 
 ## Performance
 
