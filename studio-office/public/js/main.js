@@ -125,7 +125,10 @@ async function start() {
   const rig = createCameraRig(canvas);
   Object.assign(office, { camera: rig.camera, controls: rig.controls, goTo: rig.goTo, rig });
 
-  const [org, nav] = await Promise.all([loadJson('/api/org'), loadNav(measured)]);
+  const org = await loadJson('/api/org').catch((cause) => {
+    throw new Error('The page is newer than the running server. In Terminal, press Ctrl+C to stop the server, run "npm start" in studio-office again, then reload this page.', { cause });
+  });
+  const nav = await loadNav(measured);
   addPeople(office, org, nav);
 
   // High-density screens need fewer edge samples, and they have the most pixels to fill.
@@ -227,5 +230,8 @@ async function start() {
 
 start().catch((error) => {
   console.error(error);
-  document.getElementById('status').textContent = 'The office could not start. This page needs WebGL 2. Details are in the browser console.';
+  const hasWebGL = document.createElement('canvas').getContext('webgl2') !== null;
+  document.getElementById('status').textContent = hasWebGL
+    ? `The office could not start. ${error.message}`
+    : 'The office could not start, because this browser has no WebGL 2. Try another browser, or turn on graphics acceleration in its settings.';
 });
