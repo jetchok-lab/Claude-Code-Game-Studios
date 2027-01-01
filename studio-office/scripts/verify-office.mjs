@@ -1,11 +1,13 @@
 // Checks the desk allocation against .claude/agents/ and the layout against itself.
-import { readdir } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ROOM } from '../public/js/config.js';
 import { DEPARTMENTS, PROVISIONAL } from '../public/js/roster.js';
 import { computeDesks } from '../public/js/layout.js';
+import { NavMap, isNavMap, standingSpots } from '../public/js/navigation.js';
 import { readEngine } from '../engine-config.js';
+import { ORG_FILE, buildOrg, serialise } from './build-org.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const agents = (await readdir(path.join(root, '.claude', 'agents')))
@@ -108,6 +110,31 @@ for (const desk of desks) {
   const back = desk.depth / 2 + 0.9 + WALKER + STEP;
   if (open[cell(desk.position.x - desk.facing.x * back, desk.position.z - desk.facing.z * back)] !== 2) {
     problems.push(`no walking room behind the chair: ${desk.id}`);
+  }
+}
+
+// org.json must match the agent files and docs, with one desk per agent.
+const org = await buildOrg();
+if ((await readFile(ORG_FILE, 'utf8').catch(() => '')) !== serialise(org)) problems.push('org.json is out of date; run: npm run org');
+problems.push(...org.issues);
+for (const agent of org.agents) {
+  if (agent.reportsTo && !agents.includes(agent.reportsTo)) problems.push(`${agent.id} reports to an unknown agent: ${agent.reportsTo}`);
+}
+
+// nav.json: from every agent's desk, a person must be able to walk to every other desk and room.
+const nav = JSON.parse(await readFile(path.join(root, 'studio-office', 'nav.json'), 'utf8').catch(() => 'null'));
+if (!isNavMap(nav)) problems.push('nav.json is missing or damaged; open the office once to rebuild it');
+else {
+  const map = new NavMap(nav);
+  const rooms = { 'Director Suite': [-21, -12], 'War Room': [18, -12], 'Engine Room': [24, -4], 'Playtest Lounge': [17, 9], Entrance: [-27, 14] };
+  const goals = Object.entries(rooms).map(([name, [x, z]]) => [name, map.nearestOpen(x, z)]);
+  for (const desk of desks) goals.push([desk.id, standingSpots(map, desk)[0]]);
+  for (const [name, goal] of goals) if (!goal) problems.push(`nowhere to stand at: ${name}`);
+  const from = goals.find(([name]) => name === 'Entrance')[1];
+  for (const [name, goal] of goals) {
+    const route = goal && map.findPath(from, goal);
+    if (goal && !route) problems.push(`no walking route to: ${name}`);
+    for (let i = 1; i < (route?.length ?? 0); i++) if (!map.clearLine(route[i - 1], route[i])) problems.push(`route crosses furniture on the way to: ${name}`);
   }
 }
 

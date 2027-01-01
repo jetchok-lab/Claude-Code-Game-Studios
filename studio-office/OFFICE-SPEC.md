@@ -2,11 +2,12 @@
 
 Read this file before changing anything in `studio-office/`, and update it in the same change.
 
-**Stage 1 (this version): the empty office.** No people, agent characters, live data or agent activity.
+- **Stage 1, done: the empty office.**
+- **Stage 2 (this version): the people.** One character per agent, all idle. No live data: nothing moves them except `agents.js` calls and the test panel.
 
 ## Ground rules
 
-- Everything for this feature stays inside `studio-office/`. The server only reads files outside it.
+- Everything for this feature stays inside `studio-office/`. The server only reads files outside it, and the only file it can write is `nav.json`.
 - Three.js `0.160.0` and its addons load from jsdelivr through the import map in `public/index.html`. There is no build step.
 - The server uses only the Node.js standard library and listens on `127.0.0.1:4000` (`PORT` overrides the port).
 - There are no image, font or model files. Textures are drawn on canvases at start-up with a fixed random seed.
@@ -16,7 +17,8 @@ Read this file before changing anything in `studio-office/`, and update it in th
 ```bash
 cd studio-office
 npm start        # http://localhost:4000, needs Node 18+ and internet access for Three.js
-npm run verify   # desks against .claude/agents/, overlaps, walking room, engine setting
+npm run org      # rebuilds org.json from the agent files and prints the roster
+npm run verify   # desks, overlaps, walking room, org.json, nav.json routes, engine setting
 node scripts/verify-office.mjs --table   # prints the desk table below
 ```
 
@@ -24,9 +26,12 @@ node scripts/verify-office.mjs --table   # prints the desk table below
 
 | File | Purpose |
 |---|---|
-| `server.js` | Static files from `public/`, plus `GET /api/engine` |
+| `server.js` | Static files from `public/`, plus `GET /api/engine`, `GET /api/org`, and `GET`/`PUT /api/nav` |
 | `engine-config.js` | Reads the selected engine from the project's settings |
-| `scripts/verify-office.mjs` | Checks the desk allocation and layout |
+| `org.json` | Generated roster: one entry per agent |
+| `nav.json` | Generated walking map |
+| `scripts/build-org.mjs` | Writes `org.json` |
+| `scripts/verify-office.mjs` | Checks desks, layout, roster and walking routes |
 | `public/index.html` | Page, import map, view buttons |
 | `public/js/config.js` | Room size, palette, zone bounds, camera and presets |
 | `public/js/roster.js` | Departments, their agents, rug positions, provisional seats |
@@ -38,7 +43,16 @@ node scripts/verify-office.mjs --table   # prints the desk table below
 | `public/js/zones.js` | The six areas and the details between them |
 | `public/js/lighting.js` | Real lights, shadows, reflections |
 | `public/js/camera.js` | Camera, orbit limits, preset transitions |
-| `screenshots/overview.jpg` | The default view at this stage |
+| `screenshots/` | `overview.jpg` is stage 1; `people.jpg` is the Programming pod at stage 2 |
+| `public/agents.js` | **The API for controlling people.** Knows nothing about meshes |
+| `public/js/cast.js` | Runs each person: sitting, standing up, walking, chairs, idle habits |
+| `public/js/poses.js` | Every pose and gesture as numbers, no Three.js |
+| `public/js/people.js` | Draws the people: bones, arm and leg bending, instancing |
+| `public/js/people-geometry.js` | Body parts, clothing, hair, accessories |
+| `public/js/appearance.js` | Look of each person, seeded by agent id |
+| `public/js/navigation.js` | Walking map and path finding, no Three.js |
+| `public/js/labels.js` | Name labels, speech bubbles, symbols |
+| `public/js/test-panel.js` | The hidden panel behind the T key |
 | `public/js/main.js` | Start-up, render loop, `window.studioOffice` |
 
 ## Scene
@@ -197,6 +211,64 @@ screen.update();
 | `owner` | owner | entrance | -18.60, 0.00, 14.40 | 0 | 0.00, -1.00 | 1 |
 | `engine-maintenance` | utility | engine | 27.30, 0.00, 0.60 | 90 | -1.00, -0.00 | 1 |
 
+## People
+
+### Roster: `org.json`
+
+`npm run org` reads `.claude/agents/*.md` and `.claude/docs/agent-roster.md`. Never edit `org.json` by hand. Each entry has `id`, `displayName`, `tier` (1, 2, 3 or `"engine"`), `department`, `reportsTo`, `reportsToSource`, `reportsToEvidence` (the file it came from), `alsoReportsTo`, `model`, `oneLineRole` and `deskId`. Anything that does not fit, such as an agent without a desk, goes in `issues`; there are none now.
+
+- `reportsTo` is the first manager named under "Reports to" in the agent's own file. Where the file says "via `lead-programmer`", it is that lead. Otherwise it is the agent that lists it under "Delegates to".
+- `reportsToSource` is `documented`, `top-level` (the three directors) or `inferred` (the department lead, because no document names a manager). Four are inferred: `security-engineer`, `accessibility-specialist`, `community-manager`, `live-ops-designer`.
+
+### API: `public/agents.js`
+
+`studioOffice.agents` in the browser console is the same module.
+
+| Call | Effect |
+|---|---|
+| `setState(id, state, message)` | Status dot, matching behaviour, optional speech bubble |
+| `walkTo(id, deskId, { carry })` | Walks to stand beside a desk, with a folder in that colour if given. Promise of `{ arrived }`, false if interrupted |
+| `returnToDesk(id)` | Walks back and sits down. Same promise |
+| `say(id, text, seconds)` | Speech bubble |
+| `focus(id)` | Camera flies to the person |
+| `play(id, activity)` | One animation without a status: `idle`, `typing`, `stand`, `sit`, `raise`, `slump`, `sleep`, `celebrate` |
+| `list()`, `get(id)`, `ready`, `settings` | Roster with current states; start-up promise; `sleepAfterSeconds` (600) |
+
+| State | Colour | Behaviour |
+|---|---|---|
+| `idle` | grey `#8A94A6` | Sits or stands at ease |
+| `working` | green `#35E08B` | Goes to the desk and types |
+| `handoff` | blue `#3FA0FF` | At ease; the caller adds `walkTo` with a folder |
+| `waiting` | amber `#FFB347` | Raises a hand, with a question mark |
+| `rejected` | red `#FF4D5E` | Head down, short shake of the head |
+| `done` | white `#F4F8FF` | Two hops, then settles |
+
+A new order interrupts the old one safely at any moment. When every agent has been idle and nothing was called for `sleepAfterSeconds`, all go to sleep at their desks; any call wakes them.
+
+### Looks
+
+- About 2.1 units tall, height varied by 5% either way. At most 1,500 triangles each; `people.js` logs an error above that.
+- Appearance depends only on the agent id, tier, department and desk order, so it never changes between reloads.
+- Directors: dark blazer, tie, gold pin. Leads: technical jacket or blazer, lit badge, headset or earpiece. Specialists: hoodie, sweater or utility jacket with a personal item. Engine specialists: engineer jacket or hoodie with a lit shoulder patch.
+- Everybody has the department colour on one sleeve and one cuff. Engine specialists also wear the engine's colour: Godot `#4f9fd8`, Unity `#b9c2d0`, Unreal `#c98a55`. The palette had no engine colours, so these were added.
+- People cast a soft blob shadow and never trigger a shadow refresh.
+
+### Engine Room team
+
+Chosen by the owner: the selected engine's specialists (now the five Godot agents) start standing at the lit rack. Unity and Unreal specialists sit at their desks. All 15 keep their Programming desks; `returnToDesk` and `working` send the Godot team there. Spots are in `ENGINE_ROOM` in `cast.js`.
+
+### Walking map: `nav.json`
+
+- 300 x 200 cells of 0.2 units, `.` open and `#` blocked, for a walker 0.6 wide. It is measured from the bounding boxes of the real furniture, glass walls and columns when the page opens.
+- If the furniture changed, the page uses the new map at once and saves it over `nav.json`. The server accepts that only from its own page and only if the data is exactly a walking map.
+- Chairs count as furniture where they normally stand. People get in and out sideways, beside the chair, after it has rolled back 0.5.
+- People do not steer around each other.
+- The Engine Room's low pipe wall was shortened from 8.8 to 7 units, because it blocked the War Room door.
+
+### Labels
+
+HTML above the canvas, scaled with zoom. Below 25 screen pixels per unit idle labels hide. When space is short a label moves up, and an idle one shrinks to a dot in the department colour. Labels never cover a hanging sign unless the person is active.
+
 ## Other objects to attach to
 
 - `studioOffice.surfaces`, same fields as a monitor: `war-whiteboard` (empty), `war-display-1`, `war-display-2`, `lounge-tv`, `arcade-screen`, `entrance-directory`, `corridor-monitor`.
@@ -204,7 +276,10 @@ screen.update();
 - `studioOffice.anchors`: `desk-bell`, as `{ object, offset }`.
 - `studioOffice.tickers`: a `Set` of `(elapsedSeconds, delta) => void`, called every frame. Add animation here.
 - `studioOffice.goTo(id)`: `all`, `directors`, `pods`, `engine`, `war`, `lounge`, `entrance`.
-- `studioOffice.refreshShadows()`: shadows are drawn once. Call this after adding or moving something that casts a shadow. Moving characters should use soft blob shadows, not a refresh every frame.
+- `studioOffice.refreshShadows()`: shadows are drawn once. Call this after adding or moving something that casts a shadow. Moving characters use soft blob shadows, not a refresh every frame.
+- `studioOffice.rig.focusOn(point, [width, height])`: flies the camera to any point.
+- `studioOffice.cast` and `studioOffice.labels`: the people's internals. Use `agents.js` instead.
+- Each desk record also has `chair` and `mug`: instances that can be moved after the scene is built.
 
 ### Names
 
@@ -248,15 +323,16 @@ Materials are in `createMaterials()` in `kit.js`. Some surfaces are lighter than
 
 ## Text
 
-Japanese text uses system fonts: Hiragino on macOS, Yu Gothic or Meiryo on Windows, Noto or IPA on Linux. Posters are original and show no real games or brands. Wall clocks show real time: Tokyo by the vending machines and above the bookshelf, and Kuala Lumpur (the owner's time) below the first one. They are the only thing that changes besides the rain.
+Japanese text uses system fonts: Hiragino on macOS, Yu Gothic or Meiryo on Windows, Noto or IPA on Linux. Posters are original and show no real games or brands. Wall clocks show real time: Tokyo by the vending machines and above the bookshelf, and Kuala Lumpur (the owner's time) below the first one. 
 
 ## Performance
 
-- Measured in headless Chromium: about 245 draw calls and 240,000 triangles for the whole office.
+- Measured in headless Chromium: about 308 draw calls and 307,000 triangles for the whole office, of which the 49 people are 51 draw calls.
+- Animating all 49 people takes about 0.12 ms of processor time a frame on the build machine. Each body part is one `InstancedMesh` shared by everybody.
 - Pixel ratio is capped at 2. If two readings in a row are below 50 frames a second, the page lowers the resolution by an eighth, down to half. `studioOffice.fps` holds the last reading.
 - Resizing the canvas erases it. Only call `resize()` at the start of a frame, before drawing, as `main.js` does. Resizing after drawing makes the screen flash black.
 - **Not measured yet:** the frame rate on a MacBook Air. The build machine has no graphics card.
 
 ## Later stages
 
-Not built yet: agent characters and animation, activity states, task and terminal monitoring, agent messages, QA results, pull request status, notifications, sprint board, clickable objects. The desk records, screens, anchors and tickers above are where they attach.
+Not built yet: live agent data, task and terminal monitoring, agent messages, QA results, pull request status, notifications, sprint board, clickable objects. Live data should only call `agents.js`. The desk records, screens, anchors and tickers above are where the rest attaches.

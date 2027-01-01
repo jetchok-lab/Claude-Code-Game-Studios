@@ -40,7 +40,17 @@ export function createCameraRig(canvas) {
     const preset = PRESETS.find((p) => p.id === id);
     if (!preset) return false;
     current = preset;
-    const to = { target: new THREE.Vector3(...preset.target), ...home, zoom: zoomFor(preset.size) };
+    return fly(new THREE.Vector3(...preset.target), preset.size, seconds);
+  }
+
+  /** Flies to any point and fits [width, height] world units around it. */
+  function focusOn(point, size, seconds = CAMERA.transitionSeconds) {
+    current = null;
+    return fly(point.clone(), size, seconds);
+  }
+
+  function fly(target, size, seconds) {
+    const to = { target, ...home, zoom: zoomFor(size) };
     if (seconds <= 0) {
       tween = null;
       controls.enabled = true;
@@ -96,7 +106,7 @@ export function createCameraRig(canvas) {
   function resize(width, height) {
     const aspect = width / height;
     const view = Math.max(CAMERA.viewHeight, CAMERA.viewWidth / aspect);
-    const wasAtPreset = !tween && Math.abs(camera.zoom - zoomFor(current.size)) < 1e-3;
+    const wasAtPreset = current && !tween && Math.abs(camera.zoom - zoomFor(current.size)) < 1e-3;
     frustum = { width: view * aspect, height: view };
     camera.left = -frustum.width / 2;
     camera.right = frustum.width / 2;
@@ -106,5 +116,5 @@ export function createCameraRig(canvas) {
     camera.updateProjectionMatrix();
   }
 
-  return { camera, controls, goTo, update, resize, get moving() { return tween !== null; } };
+  return { camera, controls, goTo, focusOn, update, resize, get moving() { return tween !== null; } };
 }

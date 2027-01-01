@@ -1,7 +1,7 @@
 // Architecture: slab, floors, walls, windows, ceiling structure, city and rain.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { ROOM, PALETTE } from './config.js';
+import { COLUMNS, ROOM, PALETTE } from './config.js';
 import { DEPARTMENTS } from './roster.js';
 import { frame } from './kit.js';
 import * as tex from './textures.js';
@@ -181,9 +181,6 @@ function buildServices({ kit }) {
     kit.cyl('metal', matrix, x + 0.2, y + 1.2, 0.12, 0.04, 5.35 - y - 1.2 > 0 ? 5.35 - y - 1.2 : 0.05);
   }
 }
-
-// Placed so that, in the default view, no column or beam crosses a pod.
-export const COLUMNS = [[-12.4, -8.6], [5.6, -9.8], [-17.6, 8.4], [13.2, 8.6]];
 
 /** Columns and exposed beams. There is no ceiling, so the camera sees in. */
 function buildFrame({ kit, scene, materials }) {

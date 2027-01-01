@@ -1,15 +1,18 @@
 // Studio Office server. Node.js standard library only.
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readEngine } from './engine-config.js';
+import { isNavMap } from './public/js/navigation.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(HERE, 'public');
 const PROJECT_ROOT = path.dirname(HERE);
 const PORT = Number(process.env.PORT) || 4000;
+const DATA_FILES = { '/api/org': path.join(HERE, 'org.json'), '/api/nav': path.join(HERE, 'nav.json') };
+const MAX_NAV_BYTES = 200_000;
 const HOST = '127.0.0.1'; // this computer only; nothing is exposed to the network
 
 const MIME = {
@@ -34,7 +37,31 @@ function resolvePublicFile(pathname) {
   return file.startsWith(PUBLIC_DIR + path.sep) ? file : null;
 }
 
+/** True when the request comes from the office page itself, not from another website. */
+function isOwnPage(req) {
+  const own = [`localhost:${PORT}`, `${HOST}:${PORT}`];
+  return own.includes(req.headers.host) && own.some((host) => req.headers.origin === `http://${host}`);
+}
+
+/** Saves the walking map that the page measured from the furniture. Nothing else can be written. */
+async function saveNav(req, res) {
+  if (!isOwnPage(req)) return send(res, 403, 'Forbidden');
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > MAX_NAV_BYTES) return send(res, 413, 'Too large');
+    chunks.push(chunk);
+  }
+  let nav = null;
+  try { nav = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { /* reported below */ }
+  if (!isNavMap(nav)) return send(res, 400, 'Not a walking map');
+  await writeFile(DATA_FILES['/api/nav'], `${JSON.stringify(nav, null, 1)}\n`);
+  return send(res, 200, 'Saved');
+}
+
 async function handle(req, res) {
+  if (req.method === 'PUT' && req.url === '/api/nav') return saveNav(req, res);
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method not allowed');
 
   let pathname;
@@ -49,7 +76,7 @@ async function handle(req, res) {
     return send(res, 200, JSON.stringify(await readEngine(PROJECT_ROOT)), MIME['.json']);
   }
 
-  const file = resolvePublicFile(pathname);
+  const file = DATA_FILES[pathname] ?? resolvePublicFile(pathname);
   const info = file && (await stat(file).catch(() => null));
   if (!info?.isFile()) return send(res, 404, 'Not found');
 

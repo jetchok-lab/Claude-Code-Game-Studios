@@ -1,10 +1,10 @@
 // The six areas, plus the details spread between them.
 import * as THREE from 'three';
-import { ROOM, PALETTE, ZONES } from './config.js';
+import { COLUMNS, ROOM, PALETTE, ZONES } from './config.js';
 import { DEPARTMENTS } from './roster.js';
 import { computeDesks } from './layout.js';
 import { frame } from './kit.js';
-import { COLUMNS, DOOR } from './shell.js';
+import { DOOR } from './shell.js';
 import * as tex from './textures.js';
 import {
   KUALA_LUMPUR, addPanel, addScreen, glassWall, hangingSign, mug, neonSign, officeChair, plant,
@@ -105,12 +105,12 @@ function buildPods(office) {
 
 function buildEngineRoom(office) {
   const { kit, engine } = office;
-  // Divider between the War Room and the racks, carrying cooling pipes.
+  // Divider behind the racks, carrying cooling pipes. It stops short of the War Room door.
   const wall = frame(25.6, 0, -9.4);
-  kit.box('charcoal', wall, 0, 0, 0, 8.8, 1.3, 0.2);
-  kit.box('steel', wall, 0, 1.3, 0, 8.9, 0.1, 0.3);
+  kit.box('charcoal', wall, 0.9, 0, 0, 7, 1.3, 0.2);
+  kit.box('steel', wall, 0.9, 1.3, 0, 7.1, 0.1, 0.3);
   for (const [y, tint] of [[1.1, '#3f8fa5'], [0.88, '#3f8fa5'], [0.6, '#9a5a42']]) {
-    kit.add('cyl', 'aluminium', wall, [0, y, 0.2], [0.07, 8.7, 0.07], [0, 0, TURN], tint);
+    kit.add('cyl', 'aluminium', wall, [0.9, y, 0.2], [0.07, 6.9, 0.07], [0, 0, TURN], tint);
   }
 
   const racks = [['godot', 'GODOT'], ['unity', 'UNITY'], ['unreal', 'UNREAL']];
