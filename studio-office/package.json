@@ -1,0 +1,12 @@
+{
+  "name": "studio-office",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Neon Tokyo: a 3D office environment for Claude Code Game Studios",
+  "type": "module",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node server.js",
+    "verify": "node scripts/verify-office.mjs"
+  }
+}
