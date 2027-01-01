@@ -14,6 +14,15 @@
   header { position: fixed; z-index: 2; top: 18px; left: 20px; padding: 8px 12px; border-radius: 6px; background: #080B14D9; pointer-events: none; }
   h1 { margin: 0; font-size: 17px; font-weight: 700; }
   header p { margin: 3px 0 0; color: #9DABC0; }
+  #live { position: fixed; z-index: 2; left: 20px; bottom: 70px; width: 236px; padding: 9px 12px; border-radius: 6px; background: #080B14D9; pointer-events: none; font-variant-numeric: tabular-nums; }
+  #live p { margin: 3px 0 0; color: #9DABC0; font-size: 12px; overflow-wrap: anywhere; }
+  #live .mode { display: flex; align-items: center; gap: 8px; margin: 0; color: #DCE8F5; font-size: 14px; }
+  #live dl { display: grid; gap: 2px; margin: 6px 0 0; font-size: 12px; }
+  #live dl div { display: flex; justify-content: space-between; gap: 6px; }
+  #live dt { color: #9DABC0; } #live dd { margin: 0; font-weight: 600; white-space: nowrap; }
+  #live details { margin-top: 7px; font-size: 12px; pointer-events: auto; }
+  #live summary { cursor: pointer; color: #9DABC0; } #live summary:focus-visible { outline: 2px solid #00E5FF; outline-offset: 2px; }
+  #live ol { max-height: 26vh; overflow-y: auto; margin: 5px 0 0; padding: 0; list-style: none; } #live li { margin-top: 3px; overflow-wrap: anywhere; } #live time { color: #9DABC0; }
   #views { position: fixed; z-index: 2; left: 20px; bottom: 18px; display: flex; flex-wrap: wrap; gap: 6px; right: 20px; }
   #views button { display: flex; align-items: center; gap: 7px; padding: 6px 11px 6px 6px; border: 1px solid #414957;
     border-radius: 6px; background: #151923E6; color: inherit; font: inherit; cursor: pointer; }

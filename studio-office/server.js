@@ -1,19 +1,25 @@
 // Studio Office server. Node.js standard library only.
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
-import { stat, writeFile } from 'node:fs/promises';
+import { readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readEngine } from './engine-config.js';
 import { isNavMap } from './public/js/navigation.js';
+import { EVIDENCE_DIR, IMAGE_TYPES } from './status/board.js';
+import { StatusStore } from './status/store.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(HERE, 'public');
-const PROJECT_ROOT = path.dirname(HERE);
+const PROJECT_ROOT = process.env.STUDIO_OFFICE_PROJECT || path.dirname(HERE);
 const PORT = Number(process.env.PORT) || 4000;
 const DATA_FILES = { '/api/org': path.join(HERE, 'org.json'), '/api/nav': path.join(HERE, 'nav.json') };
 const MAX_NAV_BYTES = 200_000;
 const HOST = '127.0.0.1'; // this computer only; nothing is exposed to the network
+const OWN_HOSTS = [`localhost:${PORT}`, `${HOST}:${PORT}`];
+const DATA_DIR = process.env.STUDIO_OFFICE_DATA || path.join(HERE, 'data');
+const HEARTBEAT_MS = 25_000;
+const MAX_UNSENT = 4_000_000;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -39,8 +45,7 @@ function resolvePublicFile(pathname) {
 
 /** True when the request comes from the office page itself, not from another website. */
 function isOwnPage(req) {
-  const own = [`localhost:${PORT}`, `${HOST}:${PORT}`];
-  return own.includes(req.headers.host) && own.some((host) => req.headers.origin === `http://${host}`);
+  return OWN_HOSTS.includes(req.headers.host) && OWN_HOSTS.some((host) => req.headers.origin === `http://${host}`);
 }
 
 /** Saves the walking map that the page measured from the furniture. Nothing else can be written. */
@@ -60,6 +65,37 @@ async function saveNav(req, res) {
   return send(res, 200, 'Saved');
 }
 
+/** Keeps the connection open and sends the full status once, then after every real change. */
+function streamStatus(req, res) {
+  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+  const push = (status) => {
+    if (res.writableLength > MAX_UNSENT) return res.destroy(); // a reader that stopped reading; it can reconnect
+    res.write(`event: status\ndata: ${JSON.stringify(status)}\n\n`);
+  };
+  res.write('retry: 2000\n\n');
+  push(store.status());
+  store.on('change', push);
+  const heartbeat = setInterval(() => res.write(': still here\n\n'), HEARTBEAT_MS);
+  const stop = () => {
+    clearInterval(heartbeat);
+    store.off('change', push);
+  };
+  res.on('close', stop);
+  res.on('error', stop);
+}
+
+/** Resolves an evidence URL to a picture that really lies inside the evidence folder, or null. */
+async function resolveEvidence(name) {
+  if (!Object.hasOwn(IMAGE_TYPES, path.extname(name).toLowerCase())) return null;
+  try {
+    const folder = await realpath(path.join(PROJECT_ROOT, EVIDENCE_DIR));
+    const file = await realpath(path.join(folder, name)); // follows links, so a link cannot lead out
+    return file.startsWith(folder + path.sep) && Object.hasOwn(IMAGE_TYPES, path.extname(file).toLowerCase()) ? file : null;
+  } catch {
+    return null;
+  }
+}
+
 async function handle(req, res) {
   if (req.method === 'PUT' && req.url === '/api/nav') return saveNav(req, res);
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method not allowed');
@@ -76,12 +112,25 @@ async function handle(req, res) {
     return send(res, 200, JSON.stringify(await readEngine(PROJECT_ROOT)), MIME['.json']);
   }
 
-  const file = DATA_FILES[pathname] ?? resolvePublicFile(pathname);
+  const isEvidence = pathname.startsWith('/evidence/');
+  if (isEvidence || pathname === '/status.json' || pathname === '/events') {
+    // Another website must not be able to read the activity by pointing its name at this computer.
+    if (!OWN_HOSTS.includes(req.headers.host)) return send(res, 403, 'Forbidden');
+  }
+  if (pathname === '/events') return req.method === 'GET' ? streamStatus(req, res) : send(res, 405, 'Method not allowed');
+  if (pathname === '/status.json') {
+    const session = new URL(req.url, 'http://localhost').searchParams.get('session');
+    if (session !== null && !store.hasSession(session)) return send(res, 404, 'Unknown session');
+    return send(res, 200, JSON.stringify(store.status(session), null, 2), MIME['.json']);
+  }
+
+  const file = isEvidence ? await resolveEvidence(pathname.slice('/evidence/'.length)) : DATA_FILES[pathname] ?? resolvePublicFile(pathname);
   const info = file && (await stat(file).catch(() => null));
   if (!info?.isFile()) return send(res, 404, 'Not found');
 
   res.writeHead(200, {
-    'Content-Type': MIME[path.extname(file)] ?? 'application/octet-stream',
+    'Content-Type': (isEvidence ? IMAGE_TYPES : MIME)[path.extname(file).toLowerCase()] ?? 'application/octet-stream',
+    'X-Content-Type-Options': 'nosniff',
     'Content-Length': info.size,
     'Cache-Control': 'no-cache',
   });
@@ -103,4 +152,12 @@ server.on('error', (error) => {
   process.exit(1);
 });
 
-server.listen(PORT, HOST, () => console.log(`Studio Office: http://localhost:${PORT}`));
+const { agents } = JSON.parse(await readFile(DATA_FILES['/api/org'], 'utf8'));
+const store = new StatusStore({ dataDir: DATA_DIR, projectRoot: PROJECT_ROOT, roster: agents });
+process.on('exit', () => store.release());
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(0));
+server.listen(PORT, HOST, async () => {
+  await store.start(); // after the port is ours, so a failed start writes nothing
+  console.log(`Studio Office: http://localhost:${PORT}`);
+  if (!store.recording) console.log('Another Studio Office server is already recording, so this one only shows the status.');
+});

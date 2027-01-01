@@ -14,6 +14,7 @@ import { createCameraRig } from './camera.js';
 import { Cast } from './cast.js';
 import { Labels } from './labels.js';
 import { createTestPanel } from './test-panel.js';
+import { connectLive } from './live.js';
 import { buildNav, isNavMap, navDifference } from './navigation.js';
 import * as agents from '../agents.js';
 
@@ -79,7 +80,8 @@ function addPeople(office, org, nav) {
     agents.tick(delta);
   };
   Object.assign(office, { cast, labels, agents });
-  createTestPanel(office, labels);
+  office.live = connectLive(office);
+  createTestPanel(office, labels, () => office.live.refresh());
 }
 
 async function start() {

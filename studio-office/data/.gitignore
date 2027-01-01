@@ -1,0 +1,4 @@
+# Recorded activity stays on this computer. Only the sample of payload shapes is shared.
+*
+!.gitignore
+!raw-sample.jsonl
