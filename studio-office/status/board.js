@@ -1,6 +1,6 @@
 // Reads the project board from the files that the studio's own commands write. Read-only.
 // A source that does not exist gives null or an empty list, and is named in `missing`.
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { open, readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 export const EVIDENCE_DIR = 'production/qa/evidence';
@@ -117,7 +117,7 @@ async function readStoryFiles(root) {
 async function stamp(dir, files) {
   const list = await Promise.all(files.map(async (file) => {
     const info = await stat(path.join(dir, file)).catch(() => null);
-    return info && { file, time: info.mtime.toISOString() };
+    return info && { file, time: info.mtime.toISOString(), stamp: `${info.size}:${info.mtimeMs}`, size: info.size };
   }));
   return list.filter(Boolean).sort((a, b) => b.time.localeCompare(a.time));
 }
@@ -174,11 +174,30 @@ async function readChecks(root) {
   return checks.sort((a, b) => b.time.localeCompare(a.time)).slice(0, LATEST.checks);
 }
 
+/** Pictures in the evidence folder, newest first. `total` is null without a folder. */
+export async function readEvidence(root) {
+  const dir = path.join(root, EVIDENCE_DIR);
+  const images = await walk(dir, (name) => Object.hasOwn(IMAGE_TYPES, path.extname(name).toLowerCase()));
+  const files = await stamp(dir, images ?? []);
+  const evidence = files.slice(0, LATEST.evidence).map(({ file, time }) => ({ file, time, url: `/evidence/${file.split('/').map(encodeURIComponent).join('/')}` }));
+  return { files, evidence, total: images ? images.length : null };
+}
+
+/** True when the file really starts like a picture, so a half-written or renamed file does not count. */
+export async function isPicture(root, file) {
+  const handle = await open(path.join(root, EVIDENCE_DIR, file), 'r').catch(() => null);
+  if (!handle) return false;
+  try {
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(12), 0, 12, 0);
+    const head = buffer.toString('latin1', 0, bytesRead);
+    return head.startsWith('\x89PNG\r\n\x1a\n') || head.startsWith('\xff\xd8\xff') || /^GIF8[79]a/.test(head) || /^RIFF[\s\S]{4}WEBP/.test(head);
+  } catch { return false; } finally { await handle.close(); }
+}
+
 export async function readBoard(root) {
-  const evidenceDir = path.join(root, EVIDENCE_DIR);
-  const [sprint, storyFiles, decisions, images, checks] = await Promise.all([
+  const [sprint, storyFiles, decisions, pictures, checks] = await Promise.all([
     readSprint(root), readStoryFiles(root), readDecisions(root),
-    walk(evidenceDir, (name) => Object.hasOwn(IMAGE_TYPES, path.extname(name).toLowerCase())), readChecks(root),
+    readEvidence(root), readChecks(root),
   ]);
   const stories = sprint?.stories ?? storyFiles;
   const known = Boolean(sprint?.stories) || storyFiles.length > 0;
@@ -186,15 +205,15 @@ export async function readBoard(root) {
   if (!sprint) missing.push(`No sprint found (${SPRINT_FILE}, production/sprints/)`);
   if (!known) missing.push('No stories found (production/epics/*/story-*.md)');
   if (!decisions.length) missing.push('No architecture decisions found (docs/architecture/adr-*.md)');
-  if (!images) missing.push(`No evidence directory was found (${EVIDENCE_DIR}/)`);
+  if (pictures.total === null) missing.push(`No evidence directory was found (${EVIDENCE_DIR}/)`);
   if (!checks.length) missing.push('No check results found (production/qa/smoke-*.md, reports/, test-results/)');
   return {
     board: {
       mission: sprint ? { sprint: sprint.name, goal: sprint.goal, source: sprint.source } : null,
       stories, decisions, checks, missing,
-      evidence: (await stamp(evidenceDir, images ?? [])).slice(0, LATEST.evidence).map(({ file, time }) => ({ file, time, url: `/evidence/${file.split('/').map(encodeURIComponent).join('/')}` })),
+      evidence: pictures.evidence,
     },
     storiesDone: known ? stories.filter((story) => story.status === 'done').length : null,
-    screenshots: images ? images.length : null,
+    screenshots: pictures.total,
   };
 }

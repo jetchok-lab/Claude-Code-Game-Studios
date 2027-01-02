@@ -7,6 +7,16 @@ const ROW = 1.12; // how far a label moves up to make room, in label heights
 const LAYOUT_SECONDS = 0.2;
 const _v = new THREE.Vector3();
 const IDLE = '#8A94A6';
+const TOOL_SECONDS = 1.5;
+const RING_SECONDS = 600;
+const icon = (shapes) => `<svg viewBox="0 0 24 24" aria-hidden="true">${shapes}</svg>`;
+const ICONS = {
+  pencil: icon('<path d="M4 20l1-5L16 4l4 4L9 19z"/><path d="M13.5 6.5l4 4"/>'),
+  magnifier: icon('<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5.5 5.5"/>'),
+  terminal: icon('<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>'),
+  globe: icon('<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c5 5 5 12 0 17M12 3.5c-5 5-5 12 0 17"/>'),
+  puzzle: icon('<path d="M4 8h5.2a2.4 2.4 0 1 1 4.6 0H19v4.7a2.4 2.4 0 1 0 0 4.6V20H4z"/>'),
+};
 
 const element = (tag, className, parent, text) => {
   const node = document.createElement(tag);
@@ -32,16 +42,19 @@ export class Labels {
       const symbol = element('div', 'symbol', node);
       const pill = element('div', 'pill', node);
       element('span', 'name', pill, agent.displayName);
-      element('span', 'dot', pill);
+      const ring = element('span', 'ring', pill);
+      element('span', 'dot', ring);
+      const tool = element('div', 'tool', node);
       pill.title = agent.oneLineRole;
       return {
-        id: agent.id, node, pill, bubble, symbol, state: 'idle', rank: agent.tier === 1 ? 2 : agent.tier === 2 ? 1 : 0,
+        id: agent.id, node, pill, bubble, symbol, ring, tool, since: null, toolUntil: 0, state: 'idle', rank: agent.tier === 1 ? 2 : agent.tier === 2 ? 1 : 0,
         width: 0, height: 0, lift: 0, liftGoal: 0, mode: '', x: 0, y: 0, quietAt: 0, kind: '',
       };
     });
     this.byId = new Map(this.items.map((item) => [item.id, item]));
     this.signs = [];
     office.scene.traverse((node) => { if (node.name.startsWith('sign:')) this.signs.push(node); });
+    this.hovered = null; // the agent under the pointer
     this.chosen = null; // the agent the camera or the test panel is on
     this.sinceLayout = Infinity;
     this.measure();
@@ -55,8 +68,11 @@ export class Labels {
     }
   }
 
-  show(id, { state, color, label }) {
+  show(id, { state, color, label, since = null }) {
     const item = this.byId.get(id);
+    item.since = since === null ? null : Date.parse(since);
+    this.turnRing(item);
+    if (item.state === state) return;
     item.state = state;
     item.node.style.setProperty('--status', color);
     item.node.dataset.state = state;
@@ -64,8 +80,26 @@ export class Labels {
     this.sinceLayout = Infinity;
   }
 
-  say(id, text, seconds) {
+  /** The ring round the dot fills during the first ten minutes of work, then stays full. */
+  turnRing(item) {
+    const share = item.since === null ? 0 : Math.min(1, Math.max(0, (Date.now() - item.since) / 1000 / RING_SECONDS));
+    item.ring.style.setProperty('--full', `${(share * 360).toFixed(0)}deg`);
+    item.ring.classList.toggle('on', item.since !== null);
+  }
+
+  tool(id, icon) {
     const item = this.byId.get(id);
+    item.tool.innerHTML = ICONS[icon]; // fixed drawings from this file
+    item.tool.classList.remove('on');
+    void item.tool.offsetWidth; // restarts the little jump
+    item.tool.classList.add('on');
+    item.toolUntil = this.cast.now + TOOL_SECONDS;
+  }
+
+  say(id, text, seconds, tone = '') {
+    const item = this.byId.get(id);
+    if (!text) { item.quietAt = item.quietAt && -1; return; }
+    item.bubble.dataset.tone = tone;
     item.bubble.textContent = text;
     item.node.classList.add('talking');
     item.quietAt = this.cast.now + seconds;
@@ -88,6 +122,11 @@ export class Labels {
     const height = window.innerHeight;
     const pixels = camera.zoom * height / (camera.top - camera.bottom); // per world unit
     const scale = Math.min(1.2, Math.max(0.74, pixels / 46));
+    this.sinceRing = (this.sinceRing ?? 0) + delta;
+    if (this.sinceRing > 1) {
+      this.sinceRing = 0;
+      for (const item of this.items) if (item.since !== null) this.turnRing(item);
+    }
     for (const item of this.items) {
       const actor = this.cast.actors.get(item.id);
       this.setSymbol(item, ['raise', 'sleep', 'cheer'].includes(actor.poseName) ? actor.poseName : '');
@@ -96,6 +135,11 @@ export class Labels {
         item.node.classList.remove('talking');
         this.sinceLayout = Infinity;
       }
+      if (item.toolUntil && this.cast.now > item.toolUntil) {
+        item.toolUntil = 0;
+        item.tool.classList.remove('on');
+      }
+      if (this.cast.isHidden(item.id)) { item.x = item.y = -1e4; continue; }
       this.cast.crown(item.id, _v).project(camera);
       item.x = (_v.x + 1) / 2 * width;
       item.y = (1 - _v.y) / 2 * height - (item.kind === 'raise' ? 0.3 * pixels : 0); // clear of the raised hand
@@ -129,7 +173,7 @@ export class Labels {
   /** Gives every label a free place. Important ones choose first; idle ones shrink to a dot if squeezed. */
   arrange(pixels, scale, width, height) {
     const far = pixels < IDLE_MIN_SCALE;
-    const weight = (item) => (item.id === this.chosen ? 100 : 0) + (item.quietAt ? 40 : 0) + (item.kind ? 20 : 0)
+    const weight = (item) => (item.id === this.chosen || item.id === this.hovered ? 100 : 0) + (item.quietAt ? 40 : 0) + (item.kind && item.kind !== 'sleep' ? 20 : 0)
       + (item.state !== 'idle' ? 10 : 0) + item.rank + (item.mode === 'full' ? 0.5 : 0);
     const placed = this.signs.map((sign) => this.boxOf(sign, width, height)); // never cover a department sign
     const free = (box) => placed.every((b) => box.x1 < b.x0 || box.x0 > b.x1 || box.y1 < b.y0 || box.y0 > b.y1);
@@ -138,7 +182,10 @@ export class Labels {
       const busy = value >= 10;
       let mode = 'hidden';
       const onScreen = item.x > -60 && item.x < width + 60 && item.y > -20 && item.y < height + 80;
-      if (onScreen && (busy || !far)) {
+      if (onScreen && far && !busy && item.kind === 'sleep') {
+        mode = 'dot'; // only the Z; a whole sleeping studio would bury the room in names
+        item.liftGoal = 0;
+      } else if (onScreen && (busy || !far)) {
         mode = 'dot';
         const w = item.width * scale / 2 + 3;
         const h = item.height * scale;

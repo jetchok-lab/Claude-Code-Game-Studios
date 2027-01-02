@@ -4,12 +4,14 @@ Read this file before changing anything in `studio-office/`, and update it in th
 
 - **Stage 1, done: the empty office.**
 - **Stage 2, done: the people.** One character per agent, moved only through `agents.js`.
-- **Stage 3 (this version): live activity.** Claude Code hooks record what really happens, the server works out each agent's state, and the characters show it. See [Live activity](#live-activity).
+- **Stage 3, done: live activity.** Claude Code hooks record what really happens, the server works out each agent's state, and the characters show it. See [Live activity](#live-activity).
+- **Stage 4 (this version): people act out the live events.** Hand-overs, tools, results, the War Room, screenshots and sleep, plus clicking on people. See [Acting out events](#acting-out-events).
 
 ## Ground rules
 
 - Everything for this feature stays inside `studio-office/`, except the hook entries in `.claude/settings.json`. The server only reads files outside it. It writes `nav.json` and the files in `data/`.
 - **Never show a number, state or event that was not recorded or read from a real file.** Unknown is `null` in the data and `—` on screen.
+- **No work animation without a recorded event.** Every order to a person names its event in `agents.journal`. Idle habits must never look like work, and history is never acted out as new.
 - **Never record** prompts, answers, file contents, command arguments, error output, environment variables or credentials.
 - Three.js `0.160.0` and its addons load from jsdelivr through the import map in `public/index.html`. There is no build step.
 - The server uses only the Node.js standard library and listens on `127.0.0.1:4000` (`PORT` overrides the port).
@@ -39,6 +41,7 @@ node scripts/verify-office.mjs --table   # prints the desk table below
 | `status/board.js` | Reads sprint, stories, decisions, evidence and checks from the project |
 | `data/` | Recorded activity. Git ignores all of it except `raw-sample.jsonl` |
 | `scripts/verify-live.mjs` | Tests of the recorder, engine, board and endpoints, in a temporary folder |
+| `scripts/verify-choreography.mjs` | Tests of who does what for which event, with stand-in people |
 | `engine-config.js` | Reads the selected engine from the project's settings |
 | `org.json` | Generated roster: one entry per agent |
 | `nav.json` | Generated walking map |
@@ -55,7 +58,7 @@ node scripts/verify-office.mjs --table   # prints the desk table below
 | `public/js/zones.js` | The six areas and the details between them |
 | `public/js/lighting.js` | Real lights, shadows, reflections |
 | `public/js/camera.js` | Camera, orbit limits, preset transitions |
-| `screenshots/` | `overview.jpg` is stage 1; `people.jpg` is the Programming pod and `line-up.jpg` shows 21 of the people at stage 2; `live.jpg` is a test run at stage 3 |
+| `screenshots/` | `overview.jpg` is stage 1; `people.jpg` is the Programming pod and `line-up.jpg` shows 21 of the people at stage 2; `live.jpg` is a test run at stage 3; `events.jpg` is a test run at stage 4 |
 | `public/agents.js` | **The API for controlling people.** Knows nothing about meshes |
 | `public/js/cast.js` | Runs each person: sitting, standing up, walking, chairs, idle habits |
 | `public/js/poses.js` | Every pose and gesture as numbers, no Three.js |
@@ -68,7 +71,10 @@ node scripts/verify-office.mjs --table   # prints the desk table below
 | `public/js/navigation.js` | Walking map and path finding, no Three.js |
 | `public/js/labels.js` | Name labels, speech bubbles, symbols |
 | `public/js/test-panel.js` | The hidden panel behind the T key |
-| `public/js/live.js` | Shows the server's status: states, hand-over walks, status box |
+| `public/js/live.js` | Connection to the server: stream, polling, offline, header and status box |
+| `public/js/choreographer.js` | **Decides who does what for which event.** No Three.js, no page |
+| `public/js/props.js` | Folders, paper, monitors, bell, red light, camera flash, lounge TV, whiteboard, dimming |
+| `public/js/panels.js` | Clicking and hovering on people, side card, event log, Follow |
 | `public/js/main.js` | Start-up, render loop, `window.studioOffice` |
 
 ## Scene
@@ -99,6 +105,8 @@ Steel walkways are at z -9.9 to -8.45, z 7.65 to 9.25, and x 18.3 to 21. A ring 
 - At zoom 1 the view fits 77 x 50 units. Keys `0` to `6` and the on-screen buttons share `PRESETS` in `config.js`.
 - Every preset uses the same angle. Transitions take 0.8 seconds with cubic ease in and out, and are instant when the system asks for reduced motion. Dragging or scrolling cancels one.
 - Orbit limits: azimuth 4 to 86 degrees, 14 to 70 degrees above the horizon, zoom 0.8 to 7. The target stays inside the room with y from 0 to 4. This keeps the camera above the floor and in front of both walls.
+- The view is centred in the part that the event log leaves free.
+- `rig.overShoulder(point, yaw)` is the only view outside these limits. Dragging is off until `rig.leave()` or another view. `rig.track(getPoint)` keeps a moving point in the picture until a drag.
 
 ## Departments
 
@@ -243,11 +251,17 @@ screen.update();
 | Call | Effect |
 |---|---|
 | `setState(id, state, message)` | Status dot, matching behaviour, optional speech bubble |
+| `mark(id, state)` | Status dot only; the choreographer orders the behaviour itself |
 | `walkTo(id, deskId, { carry })` | Walks to stand beside a desk, with a folder in that colour if given. Promise of `{ arrived }`, false if interrupted |
 | `returnToDesk(id)` | Walks back and sits down. Same promise |
 | `say(id, text, seconds)` | Speech bubble |
 | `focus(id)` | Camera flies to the person |
 | `play(id, activity)` | One animation without a status: `idle`, `typing`, `stand`, `sit`, `raise`, `slump`, `sleep`, `celebrate` |
+| `joinMeeting(id)` | Walks to a free War Room seat. `returnToDesk` leaves it |
+| `act(id, name, { towards })` | `give`, `take` or `review`, turned to another person |
+| `settle(id, place, activity)` | Puts somebody at the desk or in the War Room at once, without walking |
+| `hold(id, color)`, `showTool(id, icon)`, `hush(id)`, `isHome(id)` | Folder in the hand; tool symbol; end the bubble; seated at the own desk? |
+| `journal` | The last orders: `{ time, agent, action, cause }` |
 | `list()`, `get(id)`, `ready`, `settings` | Roster with current states; start-up promise; `sleepAfterSeconds` (600) |
 
 | State | Colour | Behaviour |
@@ -258,6 +272,8 @@ screen.update();
 | `waiting` | amber `#FFB347` | Raises a hand, with a question mark |
 | `rejected` | red `#FF4D5E` | Head down, short shake of the head |
 | `done` | white `#F4F8FF` | Two hops, then settles |
+
+The orders take `{ cause }`: the id of the recorded event. `cause: null` means by hand, from the T panel or the console.
 
 A new order interrupts the old one safely at any moment. When every agent has been idle and nothing was called for `sleepAfterSeconds`, all go to sleep at their desks; any call wakes them. The live connection sets `sleepAfterSeconds` to 0, because then the server decides when the office sleeps.
 
@@ -282,7 +298,9 @@ Chosen by the owner: the selected engine's specialists (now the five Godot agent
 - 300 x 200 cells of 0.2 units, `.` open and `#` blocked, for a walker 0.6 wide. It is measured from the bounding boxes of the real furniture, glass walls and columns when the page opens.
 - If the furniture changed, the page uses the new map at once and saves it over `nav.json`. The server accepts that only from its own page and only if the data is exactly a walking map.
 - Chairs count as furniture where they normally stand. People get in and out sideways, beside the chair, after it has rolled back 0.5.
-- People do not steer around each other.
+- When two people meet, the one later in the roster waits. After 4 seconds it looks for a way around, and if there is none it squeezes past. Nobody waits forever.
+- Without a free route the walk ends with `arrived: false`. Somebody who cannot get home is put back at the desk.
+- People outside the picture are moved but not drawn.
 - The Engine Room's low pipe wall was shortened from 8.8 to 7 units, because it blocked the War Room door.
 
 ### Labels
@@ -347,8 +365,8 @@ Japanese text uses system fonts: Hiragino on macOS, Yu Gothic or Meiryo on Windo
 
 ## Performance
 
-- Measured in headless Chromium: about 399 draw calls and 306,000 triangles for the whole office. The 49 people are 142 of those draw calls, one for each kind of body part, garment or accessory.
-- Animating all 49 people takes about 0.13 ms of processor time a frame on the build machine. Each body part is one `InstancedMesh` shared by everybody.
+- Measured in headless Chromium: about 401 draw calls and 312,000 triangles for the whole office. The 49 people are 142 of those draw calls, one for each kind of body part, garment or accessory.
+- Animating all 49 people takes about 0.16 ms of processor time a frame on the build machine, and 0.32 ms while all 49 walk at once (slowest frame 3.2 ms). Each body part is one `InstancedMesh` shared by everybody.
 - Pixel ratio is capped at 2. If two readings in a row are below 50 frames a second, the page lowers the resolution by an eighth, down to half. `studioOffice.fps` holds the last reading.
 - Resizing the canvas erases it. Only call `resize()` at the start of a frame, before drawing, as `main.js` does. Resizing after drawing makes the screen flash black.
 - **Not measured yet:** the frame rate on a MacBook Air. The build machine has no graphics card.
@@ -356,7 +374,7 @@ Japanese text uses system fonts: Hiragino on macOS, Yu Gothic or Meiryo on Windo
 ## Live activity
 
 ```
-Claude Code -> hooks/emit.js -> data/events.jsonl -> server (status/) -> /events -> live.js -> agents.js
+Claude Code -> hooks/emit.js -> data/events.jsonl -> server (status/) -> /events -> live.js -> choreographer.js -> agents.js
 ```
 
 ### Hooks
@@ -369,7 +387,7 @@ Checked against the official hooks reference and real payloads of Claude Code 2.
 |---|---|---|
 | `SessionStart`, `SessionEnd` | Session time | `source`; `reason` |
 | `UserPromptSubmit` | Activity, first slash command | Whether `prompt` starts with a command of this project, or is a background agent's report (then only its run id and status word) |
-| `PreToolUse`, `PostToolUse`, `PostToolUseFailure` | Current tool and file, files changed, launches | `tool_name`, `tool_use_id`, path, program names, `subagent_type`, `description` of a launch, `agentId` and `status` of its result, exit code |
+| `PreToolUse`, `PostToolUse`, `PostToolUseFailure` | Current tool and file, files changed, launches | `tool_name`, `tool_use_id`, path, program names, `subagent_type`, `description` of a launch, the name of a `Skill` if it is a command of this project, `agentId` and `status` of its result, exit code |
 | `PostToolBatch` | Calls that were blocked. Claude Code reports these nowhere else | The fixed first words of `tool_response` |
 | `PermissionRequest`, `Notification` | Who waits for you | `tool_name`; `notification_type` |
 | `PermissionDenied` | Calls blocked by auto mode | Rule name in square brackets |
@@ -400,10 +418,10 @@ One JSON object per line. Always present: `id`, `ts`, `sessionId`, `hook`, `agen
 | `working` | `SubagentStart`. The message is the launch label |
 | `handoff` | The manager from `org.json`, for 12 seconds after their agent starts, unless busy. **`handoffSource: "org-chart"`**: in reality the main session launched the agent. The three directors have no manager, so they get no hand-over |
 | `done`, then `idle` | `SubagentStop`, for 20 seconds, with a hand-over back to the manager |
-| `rejected` | The launch failed, a background agent reported failure, the agent stopped right after a blocked call, or it stopped while its permission request was open. Stays until the agent starts again or the session ends. Other tool errors are only recorded |
+| `rejected` | The launch failed, a background agent reported failure, the agent stopped right after a blocked call, or it stopped while its permission request was open. The message is the reason, for example `Blocked by a permission rule: rm`. Stays until the agent starts again, or 20 seconds after the session ended. Other tool errors are only recorded |
 | `waiting`, `needs-you` | Only a `permission_prompt` notification. Claude Code sends it about 6 seconds after asking. Ends with the agent's next event |
 | `idle` without `done` | The agent was cut off: Esc, an API error, the session ended, or Claude Code no longer lists it as running |
-| `sleeping` | No event for 3 minutes, or every session has ended. Agents keep their own state |
+| `sleeping` | No event for 3 minutes. Agents keep their own state. When every session has ended, the page shows `Session ended` until then |
 
 **Sessions.** Each run, file list and count belongs to one session.
 
@@ -424,6 +442,19 @@ One JSON object per line. Always present: `id`, `ts`, `sessionId`, `hook`, `agen
 | `eventsPerMinute` | Events of the last 30 minutes / 30 | All sessions |
 
 `toolCount` counts an agent's finished calls, and `filesTouched` its successful file calls.
+
+**Fields that the animations need**, all taken from recorded events:
+
+| Field | Meaning |
+|---|---|
+| `agents[].eventId` | The event behind the current state |
+| `agents[].team` | The `/team-…` command that this agent was started under, else `null` |
+| `agents[].filesEdited` | Different files written or edited with success |
+| `events[].tool`, `filePath`, `run` | As recorded |
+| `events[].danger` | `true` if a hook, a permission rule or auto mode blocked a shell command. Not when you declined it yourself |
+| `events[]` with hook `office:screenshot` | A new picture in the evidence folder, with `url`. Agent `unknown`, because no hook says who made it |
+
+A picture is new if it appeared while the server was running, kept its size and date for two checks a second apart, and starts like a real picture. Renamed pictures are not new. Everything in the folder when the server starts is history.
 
 ### Files written
 
@@ -455,11 +486,37 @@ The paths come from the studio's own skills and templates. Missing sources are l
 
 The activity endpoints answer only requests addressed to `localhost` or `127.0.0.1`, so another website cannot read them.
 
-### In the office
+### Acting out events
 
-`live.js` sends states to `agents.js`. For a hand-over the manager carries a folder to the agent's desk and returns; a finished agent celebrates and carries it back. Someone with new work drops the errand. The box at the bottom left shows the mode, counts and recent activity. If the server stops, everybody goes idle and all values become `—`. Closing the T panel puts the real states back.
+`choreographer.js` turns each status into orders. Each person has a posture (from the state) and a queue of errands (walks). A new posture interrupts an errand; errands run one at a time and only while the person has no work.
 
-**Missing visual parts, not built:** the board is in the API but not on the wall screens, there is no character for you at the `YOU` desk, and `you+claude` activity shows only in the box.
+| Recorded event | What happens |
+|---|---|
+| `office:handoff-out` (after `SubagentStart`) | The manager takes a folder, gold for directors, else the department colour, walks over, gives it, says the task (8 words at most) and goes home. The agent looks up, takes it, then types. It starts without the folder after 20 seconds or at its first tool. A busy manager goes later |
+| `SubagentStart` | Typing. Monitor brighter, with the real task, file and tool. The ring on the name label fills over 10 minutes |
+| `PreToolUse` | Symbol for 1.5 seconds: pencil (Edit, Write), magnifier (Read, Grep, Glob), terminal (Bash), globe (web), puzzle piece (anything else) |
+| `PostToolUse` of an edit | A sheet of paper lands on the desk for each different file, 6 at most |
+| `SubagentStop`, `done` | Celebrates, carries the folder back, sits down |
+| `office:rejected` | The folder turns red, the person slumps, a red bubble gives the reason, and the manager comes to review |
+| `ToolBlocked` with `danger` | Red light above the entrance |
+| `Notification` for a permission | The agent raises a hand with "?". The bell on the `YOU` desk hops and glows. Header: `Needs you`. Ends with the answer |
+| `SubagentStart` with `team` | The agent walks to a War Room seat, without a folder, and leaves on its `SubagentStop`. The command alone moves nobody. The whiteboard always shows the real stories, coloured by status |
+| `office:screenshot` | Flash at the `qa-tester` desk, and the picture slides onto the lounge TV |
+| 3 minutes without an event | Everybody without work sleeps and the light drops to 70%. The next event wakes them |
+
+**No replays.** Each event id is acted out once, and never if it is older than 30 seconds. The first status after opening the page, a lost connection or a hidden tab only puts everybody in their real place.
+
+**Connection.** If the stream breaks, the page asks for `/status.json` every second and keeps trying the stream. After 5 seconds without either it goes offline: walks stop, everybody goes idle and all values become `—`.
+
+**Clicking.** A click on a person, or on a row of the event log, opens the side card and flies behind their shoulder; away from the desk the camera follows them. Esc goes back. Log rows in italics were attributed by Claude Code itself; upright rows were worked out by the office or have no known agent. `Follow` sends the camera along with each new hand-over.
+
+**To check that nothing moves without an event,** compare `studioOffice.agents.journal` with the ids in `/status.json`. Each `cause` is an event id, or `quiet since <time>` for falling asleep.
+
+**Not built:** there is no character for you at the `YOU` desk, so `you+claude` activity shows only in the log and the status box. Decisions and checks are in the API but not on the screens.
+
+### Seen with real Claude Code (2.1.358, scripted model answers, 2027-01-02)
+
+Hand-overs, six agents at once, tools, files, done, a blocked `rm`, a permission request, `/team-audio`, new screenshots, a server restart and a blocked stream were run. Every order had a matching event. Not run: a signed-in Claude with this version, and the frame rate on a MacBook Air.
 
 ### Limits
 
@@ -469,8 +526,12 @@ The activity endpoints answer only requests addressed to `localhost` or `127.0.0
 - If Claude Code crashes, its agents stay `working` for up to 30 minutes.
 - Older Claude Code versions ignore events that they do not know. Some print a notice about it. `Interrupt` needs 2.1.335.
 - Not seen in a real run, only built from the documentation: `PermissionDenied`, `StopFailure`.
+- A team ends at your next typed prompt. Agents started later belong to no team, even if you meant to continue it.
+- The hand-over walks follow the org chart, not a message between two agents.
+- `git pull` or an edit that changes a picture makes it new. Two edits of the same file show one sheet.
+- The feed holds the last 50 events. If more arrive between two messages, symbols or walks can be missing, but the states are right.
 - Agent teams, git worktrees and Windows were not tested.
 
 ## Later stages
 
-Not built yet: the sprint board, QA results and decisions on the screens, terminal output, pull request status, clickable objects. The desk records, screens, anchors and tickers above are where the rest attaches.
+Not built yet: QA results and decisions on the screens, terminal output, pull request status, clickable objects other than people. The desk records, screens, anchors and tickers above are where the rest attaches.

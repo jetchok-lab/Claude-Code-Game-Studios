@@ -4,12 +4,13 @@ import { randomUUID } from 'node:crypto';
 import { unlinkSync } from 'node:fs';
 import { appendFile, mkdir, open, readdir, readFile, rename, stat, unlink, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { readBoard } from './board.js';
+import { EVIDENCE_DIR, isPicture, readBoard, readEvidence } from './board.js';
 import { Engine } from './engine.js';
 
 const TICK_MS = 500;
 const SETTLE_MS = 400; // hooks run side by side, so lines can land slightly out of order
 const BOARD_MS = 5000;
+const EVIDENCE_MS = 1000;
 const RATE_MS = 30_000;
 const LOCK_MS = 10_000;
 const LOCK_ID = randomUUID();
@@ -67,6 +68,9 @@ export class StatusStore extends EventEmitter {
     this.waiting.push(...past);
     await this.applyUntil(Date.now());
     this.project = await readBoard(this.projectRoot);
+    // Whatever is in the evidence folder now is history. Only what comes later is new.
+    this.pictures = new Set((await readEvidence(this.projectRoot)).files.map((item) => item.stamp));
+    this.pending = new Map();
     await this.publish();
     this.timer = setTimeout(() => this.tick(), TICK_MS);
     this.timer.unref();
@@ -124,6 +128,7 @@ export class StatusStore extends EventEmitter {
         this.project = await readBoard(this.projectRoot);
         this.boardAt = Date.now();
       }
+      if (Date.now() - (this.evidenceAt ?? 0) > EVIDENCE_MS) await this.checkEvidence();
       await this.save();
       await this.publish();
       this.failing = false;
@@ -133,6 +138,24 @@ export class StatusStore extends EventEmitter {
     }
     this.timer = setTimeout(() => this.tick(), TICK_MS);
     this.timer.unref();
+  }
+
+  /** Reports each new picture once. It must look finished: the same size and time in two checks. */
+  async checkEvidence() {
+    this.evidenceAt = Date.now();
+    const { files, evidence, total } = await readEvidence(this.projectRoot);
+    const pending = new Map();
+    for (const { file, time, stamp, size } of files.reverse()) { // oldest first
+      if (this.pictures.has(stamp)) continue; // old, or an old one that was renamed or copied with its date
+      if (this.pending.get(file) !== stamp) { pending.set(file, stamp); continue; }
+      if (!size || !(await isPicture(this.projectRoot, file))) { pending.set(file, stamp); continue; }
+      this.pictures.add(stamp);
+      const url = `${evidence.find((item) => item.file === file)?.url ?? ''}?v=${encodeURIComponent(stamp)}`;
+      if (url.startsWith('/')) this.engine.screenshot({ id: `shot:${file}:${stamp}`, at: Math.min(Date.parse(time), Date.now()), file: `${EVIDENCE_DIR}/${file}`, url });
+    }
+    this.pending = pending;
+    this.project.board.evidence = evidence;
+    this.project.screenshots = total;
   }
 
   /** Reads what was added to events.jsonl since last time. A half-written line waits for its end. */

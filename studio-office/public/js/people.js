@@ -175,7 +175,7 @@ export class People {
     }
   }
 
-  /** Call once per frame after placing everybody. */
+  /** Call once per frame, if anybody was placed. */
   commit() {
     for (const mesh of this.meshes) mesh.instanceMatrix.needsUpdate = true;
   }

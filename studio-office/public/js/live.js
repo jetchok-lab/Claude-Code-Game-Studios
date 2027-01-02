@@ -1,122 +1,123 @@
-// Shows what the server reports: people's states, hand-over walks and the status box.
+// The connection to the server. Listens to /events, falls back to asking for /status.json
+// every second, and passes each status on: people (choreographer.js), box and event log.
 // It decides nothing itself. Unknown values are shown as a dash, unknown agents stay idle.
 import * as agents from '../agents.js';
+import { Choreographer } from './choreographer.js';
+import { createProps } from './props.js';
 
 const MODES = { working: ['#35E08B', 'Working'], sleeping: ['#B9A2FF', 'Sleeping'], 'needs-you': ['#FFB347', 'Needs you'] };
+const ENDED = ['#8A94A6', 'Session ended'];
 const OFFLINE = ['#FF4D5E', 'Not connected'];
 const COUNTS = [
   ['agentsActiveNow', 'Agents working'], ['handoffs', 'Handoffs'], ['rejects', 'Rejected'], ['blockedCommands', 'Commands blocked'],
   ['filesChanged', 'Files changed'], ['storiesDone', 'Stories done'], ['screenshots', 'Screenshots'], ['eventsPerMinute', 'Events a minute'],
 ];
-const NONE = '—';
+export const NONE = '—';
 const OFFLINE_AFTER = 5000; // a short break is not worth showing
-const WALK_LIMIT = 30_000; // older hand-overs are history, not something to act out
-const CHEER = 2200;
-const FILE_EVERY = 8000; // at most one file name per person in this time
-const LISTED = 8;
+const POLL_MS = 1000;
+const REOPEN_MS = 5000;
 
-const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
-const clock = (time) => new Date(time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-
-function duration(seconds) {
+export function duration(seconds) {
   if (seconds === null || !Number.isFinite(seconds)) return NONE;
   const s = Math.max(0, Math.round(seconds));
   const [h, m] = [Math.floor(s / 3600), Math.floor(s / 60) % 60];
   return h ? `${h} h ${m} min` : m ? `${m} min ${s % 60} s` : `${s} s`;
 }
 
-/** Starts listening. Returns { refresh } to put everybody back into their real state. */
-export function connectLive(office) {
+/** Starts listening. `panels` shows the event log and the side card. Returns { refresh, source }. */
+export function connectLive(office, panels) {
   agents.settings.sleepAfterSeconds = 0; // the server knows when the studio sleeps
-  const people = new Map(agents.list().map((agent) => [agent.id, { agent, real: null, shown: 'idle', errand: 0, fileAt: 0, file: null }]));
+  const props = createProps(office, agents.list());
+  const color = (id) => office.departments.find((d) => d.id === agents.get(id).department)?.color ?? '#D9A94E';
+  const pause = (ms) => new Promise((resolve) => { // in office time, so that it stands still with the office
+    let left = ms / 1000;
+    const tick = (elapsed, delta) => {
+      left -= Math.min(delta, 0.1);
+      if (left > 0) return;
+      office.tickers.delete(tick);
+      resolve();
+    };
+    office.tickers.add(tick);
+  });
+  const play = new Choreographer({ agents, props, color, pause, onWalk: (id) => panels.followWalk(id) });
   const box = createStatusBox();
   let status = null;
-  let asleep = null;
-  let played = null; // ids of the hand-overs already acted out or too old
-
-  const color = (id) => office.departments.find((d) => d.id === people.get(id).agent.department)?.color ?? '#D9A94E';
-  const atRest = (state) => state === 'idle' || state === 'done' || state === 'handoff';
-
-  /** Puts the status on the person. Someone on their way finishes first, unless there is work to do. */
-  function show(person, force = false) {
-    const state = person.real?.state ?? 'idle';
-    if (!force && state === person.shown) return;
-    if (!force && person.errand && atRest(state)) return; // shown when they are back
-    person.errand = 0;
-    person.shown = state;
-    agents.setState(person.agent.id, state, person.real?.message ?? '');
-    if (state === 'idle' && asleep) agents.play(person.agent.id, 'sleep');
-  }
-
-  /** Carries a folder to a colleague's desk and comes back. */
-  async function handOver(fromId, toId, delay = 0) {
-    const person = people.get(fromId);
-    const target = people.get(toId);
-    if (!person || !target || person.errand || !atRest(person.real?.state ?? 'idle')) return;
-    const errand = person.errand = performance.now();
-    const onIt = () => person.errand === errand;
-    await pause(delay);
-    if (!onIt()) return;
-    const { arrived } = await agents.walkTo(fromId, target.agent.deskId, { carry: color(fromId) });
-    if (arrived && onIt()) await pause(1200);
-    if (onIt()) await agents.returnToDesk(fromId);
-    if (!onIt()) return;
-    person.errand = 0;
-    show(person, person.shown !== (person.real?.state ?? 'idle'));
-  }
+  let live = false; // false until a first status has shown how things stand
+  let shownAt = ''; // when the server wrote the newest status shown
 
   function apply(next) {
+    if (next.generatedAt < shownAt) return; // an answer that was overtaken
+    shownAt = next.generatedAt;
     status = next;
-    const sleeping = next.header.mode === 'sleeping';
-    const turned = asleep !== null && sleeping !== asleep;
-    const first = asleep === null;
-    asleep = sleeping;
-    const real = new Map(next.agents.map((entry) => [entry.id, entry]));
-    for (const [id, person] of people) {
-      person.real = real.get(id) ?? null;
-      const before = person.shown;
-      show(person);
-      if ((first && sleeping || turned) && person.shown === 'idle' && before === 'idle' && !person.errand) agents.play(id, sleeping ? 'sleep' : 'idle');
-      const { currentFile = null, state } = person.real ?? {};
-      if (currentFile !== person.file && performance.now() - person.fileAt > FILE_EVERY) {
-        person.file = currentFile;
-        person.fileAt = performance.now();
-        if (currentFile && state === 'working' && before === 'working') agents.say(id, currentFile.split('/').pop(), 4);
-      }
-    }
-    const handovers = next.events.filter((event) => event.handoffSource);
-    if (played) {
-      for (const event of handovers) {
-        if (played.has(event.id) || Date.now() - Date.parse(event.time) > WALK_LIMIT) continue;
-        handOver(event.agent, event.toAgent, real.get(event.agent)?.state === 'done' ? CHEER : 0);
-      }
-    }
-    played = new Set(handovers.map((event) => event.id));
-    box.show(next, people);
+    // In a hidden tab nothing moves. What happens meanwhile is history by the time anybody looks.
+    const watched = live && !document.hidden;
+    play.show(next, watched);
+    props.board(next.board, watched);
+    live = !document.hidden;
+    box.show(next);
+    panels.show(next);
   }
 
   /** Nobody knows what the agents do now, so nobody pretends to. */
   function goOffline() {
     status = null;
-    asleep = null;
-    for (const person of people.values()) {
-      person.real = null;
-      show(person);
-    }
+    play.lose();
     box.offline();
+    panels.offline();
   }
 
+  let source = null;
   let lost = null;
-  const source = new EventSource('/events');
-  source.addEventListener('status', (event) => {
-    clearTimeout(lost);
-    lost = null;
-    apply(JSON.parse(event.data));
+  let polling = null;
+  const found = () => { clearTimeout(lost); lost = null; };
+  const missing = () => { lost ??= setTimeout(goOffline, OFFLINE_AFTER); };
+
+  /** While the stream is down: one question a second, never two at a time. */
+  function poll() {
+    if (polling) return;
+    live = false; // whatever happened during the break is not acted out
+    const ask = async () => {
+      const mine = polling;
+      try {
+        const response = await fetch('/status.json', { signal: AbortSignal.timeout(4000) });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const next = await response.json();
+        if (polling !== mine) return;
+        found();
+        apply(next);
+      } catch {
+        if (polling !== mine) return;
+        live = false;
+        missing();
+      }
+      polling = setTimeout(ask, POLL_MS);
+    };
+    polling = setTimeout(ask, POLL_MS);
+  }
+
+  function listen() {
+    source = new EventSource('/events');
+    source.addEventListener('status', (event) => {
+      clearTimeout(polling);
+      polling = null;
+      found();
+      apply(JSON.parse(event.data));
+    });
+    source.addEventListener('error', () => {
+      missing();
+      poll();
+      if (source.readyState === EventSource.CLOSED) setTimeout(listen, REOPEN_MS); // the browser has given up
+    });
+  }
+  listen();
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { live = false; return; }
+    if (status) { shownAt = ''; apply(status); }
   });
-  source.addEventListener('error', () => { lost ??= setTimeout(goOffline, source.readyState === EventSource.CLOSED ? 0 : OFFLINE_AFTER); });
   setInterval(() => { if (status) box.tick(status.header); }, 1000);
 
-  return { refresh() { for (const person of people.values()) show(person, true); } };
+  return { refresh: () => play.refresh(), play, get source() { return polling ? 'polling' : 'stream'; } };
 }
 
 function createStatusBox() {
@@ -124,11 +125,10 @@ function createStatusBox() {
   const box = make('section');
   box.id = 'live';
   box.setAttribute('aria-label', 'Live status');
-  const mode = make('p', '', 'mode');
   const dot = make('span', '', 'dot');
   const word = make('strong');
   word.setAttribute('role', 'status');
-  mode.append(dot, word);
+  document.getElementById('mode').append(dot, word); // in the page header
   const mission = make('p');
   const grid = make('dl');
   const cells = {};
@@ -138,15 +138,14 @@ function createStatusBox() {
     row.append(make('dt', label), cells[key]);
     grid.append(row);
   }
-  const details = make('details');
-  const list = make('ol');
-  details.append(make('summary', 'Recent activity'), list);
-  box.append(mode, mission, grid, details);
+  const help = make('p', 'Start the server with "npm start" in studio-office');
+  help.hidden = true;
+  box.append(mission, grid, help);
   document.body.append(box);
 
   const setMode = ([color, label]) => {
     dot.style.setProperty('--status', color);
-    word.textContent = label;
+    if (word.textContent !== label) word.textContent = label;
   };
   const tick = (header) => {
     const running = header.sessionState === 'open' && header.sessionStart;
@@ -156,26 +155,21 @@ function createStatusBox() {
   };
   return {
     tick,
-    show(status, people) {
-      const name = (id) => people.get(id)?.agent.displayName ?? (id === 'you+claude' ? 'You + Claude' : id);
-      setMode(MODES[status.header.mode] ?? OFFLINE);
+    show(status) {
+      const { mode, sessionState } = status.header;
+      setMode(mode === 'working' && sessionState === 'ended' ? ENDED : MODES[mode] ?? OFFLINE);
       const { mission: work } = status.board;
       mission.textContent = [work?.sprint, work?.goal, work?.command].filter(Boolean).join(' · ');
       mission.hidden = !mission.textContent;
       tick(status.header);
       for (const [key] of COUNTS) cells[key].textContent = status.counts[key] ?? NONE;
-      const latest = status.events.slice(-LISTED).reverse().map((event) => {
-        const item = make('li');
-        item.append(make('time', clock(event.time)), ` ${name(event.agent)}${event.toAgent ? ` to ${name(event.toAgent)}` : ''}: ${event.message ?? event.state}`);
-        return item;
-      });
-      list.replaceChildren(...(latest.length ? latest : [make('li', 'Nothing recorded yet')]));
+      help.hidden = true;
     },
     offline() {
       setMode(OFFLINE);
       mission.hidden = true;
       for (const cell of Object.values(cells)) cell.textContent = NONE;
-      list.replaceChildren(make('li', 'Start the server with "npm start" in studio-office'));
+      help.hidden = false;
     },
   };
 }

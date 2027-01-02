@@ -2,7 +2,7 @@
 // Works in a temporary folder with made-up events and never touches data/.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, appendFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync, appendFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -72,6 +72,7 @@ try {
       { hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', tool_input: { command: 'make' }, error: `Exit code 2\n${secret}` },
       { hook_event_name: 'SubagentStop', agent_id: 'r', agent_type: 'writer', last_assistant_message: secret },
       { hook_event_name: 'Notification', notification_type: 'permission_prompt', message: secret },
+      { hook_event_name: 'PreToolUse', tool_name: 'Skill', tool_input: { skill: secret, args: secret } },
       { hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: { subagent_type: 'writer', description: 'Short brief', prompt: secret } },
     ];
     for (const input of [...inputs.map((item) => JSON.stringify({ ...base, ...item })), 'not json', '', '{"hook_event_name":"__proto__"}', 'null']) {
@@ -82,6 +83,9 @@ try {
     assert.ok(!body.includes(secret));
     assert.equal(body.trim().split('\n').length, inputs.length);
     assert.match(body, /"message":"Exit code 2"/);
+    record(JSON.stringify({ ...base, hook_event_name: 'PreToolUse', tool_name: 'Skill', tool_input: { skill: 'team-audio', args: secret } }));
+    const last = JSON.parse(readFileSync(path.join(temp, 'hook/events.jsonl'), 'utf8').trim().split('\n').at(-1));
+    assert.equal(last.command, '/team-audio');
   });
 
   console.log('Status engine');
@@ -141,6 +145,46 @@ try {
     assert.equal(engine.apply({ ...pre }), false);
     assert.equal(engine.apply({ ...begin, ts: 'yesterday' }), false);
     assert.equal(at(engine, 7).counts.handoffs, before);
+  });
+  await check('every state names the recorded event behind it', () => {
+    const [pre, begin] = launch(2);
+    const stop = event(9, 'SubagentStop', { run: 'r1' });
+    const engine = play([...start, pre, begin]);
+    assert.equal(at(engine, 3).agent('writer').eventId, begin.id);
+    engine.apply({ ...stop });
+    const after = at(engine, 10);
+    assert.equal(after.agent('writer').eventId, stop.id);
+    assert.equal(after.agent('producer').eventId, null);
+    assert.equal(new Set(after.events.map((item) => item.id)).size, after.events.length);
+  });
+  await check('a team lasts until the next prompt and marks only the agents it starts', () => {
+    const typed = [event(0, 'SessionStart'), event(1, 'UserPromptSubmit', { command: '/team-audio' })];
+    assert.ok(at(play(typed), 2).agents.every((agent) => agent.team === null && agent.state === 'idle'));
+    const report = event(3, 'UserPromptSubmit', { source: 'agent', status: 'completed' });
+    const engine = play([...typed, ...launch(2), report, ...launch(4, 'r2', 'qa-tester'), event(5, 'UserPromptSubmit'), ...launch(6, 'r3', 'producer')]);
+    assert.deepEqual(['writer', 'qa-tester', 'producer', 'art-director'].map((id) => at(engine, 7).agent(id).team), ['/team-audio', '/team-audio', null, null]);
+    const own = play([...start, event(2, 'PreToolUse', { tool: 'Skill', command: '/team-qa' }), ...launch(3)]);
+    assert.equal(at(own, 4).agent('writer').team, '/team-qa');
+  });
+  await check('edited files are counted once each, and reading is not editing', () => {
+    const use = (tool, filePath, ok = true) => event(4, ok ? 'PostToolUse' : 'PostToolUseFailure', { run: 'r1', tool, filePath, ok });
+    const engine = play([...start, ...launch(2), use('Write', 'a.md'), use('Edit', 'a.md'), use('Edit', 'b.md'), use('Read', 'c.md')]);
+    assert.equal(at(engine, 5).agent('writer').filesEdited, 2);
+  });
+  await check('a rejection gives the real reason, also when the session ends at once; only a blocked shell command is an alarm', () => {
+    const blocked = (fields) => [...start, ...launch(2), event(4, 'ToolBlocked', { run: 'r1', ok: false, ...fields }), event(6, 'SubagentStop', { run: 'r1' }), event(6.1, 'SessionEnd')];
+    const rule = play(blocked({ tool: 'Bash', command: 'rm', message: 'Blocked by a permission rule' }));
+    const { state, message, eventId } = at(rule, 7).agent('writer');
+    assert.deepEqual([state, message], ['rejected', 'Blocked by a permission rule: rm']);
+    assert.ok(at(rule, 7).events.some((item) => item.id === eventId && item.hook === 'office:rejected'));
+    assert.equal(at(rule, 40).agent('writer').state, 'idle');
+    const alarms = (engine) => at(engine, 7).events.filter((item) => item.danger).length;
+    assert.deepEqual([alarms(rule), alarms(play(blocked({ tool: 'Bash', message: 'You declined it' }))), alarms(play(blocked({ tool: 'Write', message: 'Blocked by a hook' })))], [1, 0, 0]);
+  });
+  await check('the office sleeps after three quiet minutes, not when a session ends', () => {
+    const engine = play([...start, event(5, 'SessionEnd')]);
+    assert.notEqual(at(engine, 100).header.mode, 'sleeping');
+    assert.equal(at(engine, 190).header.mode, 'sleeping');
   });
   await check('sessions stay apart and the office never counts an agent twice', () => {
     const two = { sessionId: 's2' };
@@ -230,6 +274,25 @@ try {
     stream.destroy();
     assert.equal(messages(), 2);
     assert.match(text, /"state":"done"/);
+  });
+  await check('a new picture is reported once; old, renamed and unfinished ones are not', async () => {
+    const shots = async () => JSON.parse((await get('/status.json')).body).events.filter((item) => item.hook === 'office:screenshot');
+    const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('rest')]);
+    const evidence = path.join(project, 'production/qa/evidence');
+    assert.deepEqual(await shots(), []); // 01-open.png was there when the server started
+    renameSync(path.join(evidence, 'order/01-open.png'), path.join(evidence, 'order/01-renamed.png'));
+    put('production/qa/evidence/not-a-picture.png', 'just text');
+    writeFileSync(path.join(evidence, 'new.png'), png);
+    await wait(4000);
+    const found = await shots();
+    assert.deepEqual(found.map((item) => [item.filePath, item.agent, item.attributed]), [['production/qa/evidence/new.png', 'unknown', false]]);
+    assert.equal((await get(found[0].url)).status, 200);
+    renameSync(path.join(evidence, 'order/01-renamed.png'), path.join(evidence, 'order/01-open.png'));
+    await halt();
+    await boot();
+    await wait(2500);
+    assert.deepEqual(await shots(), []); // after a restart it is history
   });
   await check('a restart keeps the history and repeats nothing', async () => {
     const before = JSON.parse((await get('/status.json')).body);

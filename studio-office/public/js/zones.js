@@ -165,6 +165,16 @@ function buildEngineRoom(office) {
   hangingSign(office, 'sign:engine', 27.2, 2.4, tex.departmentSign('ENGINE ROOM', '機関室', '#9fb2c8'), 1.1, '#5f7288');
 }
 
+/** A War Room chair, described like a desk so that people can sit down on it the same way. */
+function meetingSeat(office, table, x, side) {
+  const rotationY = side === 1 ? 0 : Math.PI;
+  const chair = office.kit.record(() => officeChair(office, within(table, x, 0, side * 1.75, rotationY), PALETTE.violet));
+  const seat = new THREE.Vector3(x, 0, side * 1.75).applyMatrix4(table);
+  const facing = new THREE.Vector3(0, 0, -side);
+  const depth = 1;
+  return { id: `war-seat-${office.meeting.length}`, seat, facing, rotationY, depth, position: seat.clone().addScaledVector(facing, depth / 2 + 0.5), monitors: [], chair, mug: null };
+}
+
 function buildWarRoom(office) {
   const { kit } = office;
   const [x0, x1, z0, z1] = ZONES.war.bounds;
@@ -185,8 +195,7 @@ function buildWarRoom(office) {
   kit.box('led', table, 0, 0.978, 0, 5, 0.008, 0.025, null, dim(PALETTE.violet, 0.9));
   for (let i = 0; i < 4; i++) {
     const x = -3.15 + i * 2.1;
-    officeChair(office, within(table, x, 0, 1.75, 0), PALETTE.violet);
-    officeChair(office, within(table, x, 0, -1.75, Math.PI), PALETTE.violet);
+    for (const side of [1, -1]) office.meeting.push(meetingSeat(office, table, x, side));
     kit.box('black', table, x, 0.97, 0.65, 0.5, 0.02, 0.34);
     if (i % 2) mug(office, table, x + 0.5, 0.97, 0.6, i);
   }
@@ -376,8 +385,10 @@ function buildEntrance(office) {
   const owner = office.desks.get('owner');
   const m = frame(owner.position.x, 0, owner.position.z);
   kit.cyl('black', m, 0.95, 0.95, 0.25, 0.13, 0.03);
-  kit.add('sphere', 'gold', m, [0.95, 1.0, 0.25], [0.11, 0.08, 0.11]);
-  kit.cyl('gold', m, 0.95, 1.07, 0.25, 0.02, 0.04);
+  const bell = kit.record(() => {
+    kit.add('sphere', 'gold', m, [0.95, 1.0, 0.25], [0.11, 0.08, 0.11]);
+    kit.cyl('gold', m, 0.95, 1.07, 0.25, 0.02, 0.04);
+  });
   const you = tex.plate([{ text: 'YOU', y: 64, size: 108, color: '#bff7ff', weight: 800 }], { width: 320, height: 128, bg: '#08222b', border: PALETTE.cyan });
   kit.box('black', m, -0.98, 0.95, 0.36, 0.64, 0.27, 0.05);
   addPanel(office, 'plate:you', within(m, -0.98, 1.085, 0.39), 0.6, 0.24, you, { brightness: 1.1 });
@@ -385,7 +396,7 @@ function buildEntrance(office) {
   kit.disc('led', null, -18.6, 0.006, 15, 3.05, 0.02, dim(PALETTE.cyan, 0.55));
   kit.pool(null, -18.6, 0.05, 15, 7.5, 7.5, PALETTE.cyan, 0.17);
   hangingSign(office, 'sign:you', -17.2, 15.4, tex.departmentSign('YOU', 'スタジオ代表', PALETTE.cyan), 1, PALETTE.cyan);
-  office.anchors.set('desk-bell', { object: owner.anchor, offset: new THREE.Vector3(0.95, 1.08, 0.25) });
+  office.anchors.set('desk-bell', { object: owner.anchor, offset: new THREE.Vector3(0.95, 1.08, 0.25), parts: bell });
 
   // Directory on the left wall
   kit.round('black', LEFT, -10.9, 1.5, 0.08, 2.1, 2.9, 0.14, 0.03);

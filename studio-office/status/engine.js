@@ -15,6 +15,8 @@ export const RULES = {
 export const MAIN = 'you+claude';
 const WRITERS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 const LAUNCHERS = new Set(['Agent', 'Task']);
+const SHELLS = new Set(['Bash', 'PowerShell']);
+const isTeam = (command) => /^\/team-/.test(command ?? '');
 const iso = (ms) => (ms === null || ms === undefined ? null : new Date(ms).toISOString());
 const clip = (text, max = 120) => (text && text.length > max ? `${text.slice(0, max - 1)}…` : text || null);
 const isProjectFile = (file) => Boolean(file) && !/^(~|\/|[A-Za-z]:|\.\.)/.test(file);
@@ -35,7 +37,7 @@ export class Engine {
   session(id) {
     if (!this.sessions.has(id)) {
       this.sessions.set(id, {
-        id, startedAt: null, endedAt: null, lastAt: null, busy: false, command: null, prompts: 0,
+        id, startedAt: null, endedAt: null, lastAt: null, busy: false, command: null, prompts: 0, team: null,
         runs: new Map(), launches: [], asks: [], handing: new Map(), files: new Set(), blocked: new Set(),
         counts: { handoffs: 0, rejects: 0 },
       });
@@ -70,21 +72,22 @@ export class Engine {
     const known = session.runs.get(key);
     if (known && (key !== 'main' || known.closedAt === null)) return known;
     if (['SubagentStop', 'Stop', 'StopFailure', 'Interrupt'].includes(event.hook)) return null; // never saw it start
-    return this.open(session, key, event.agent, at);
+    return this.open(session, key, event.agent, at, event.id);
   }
 
-  open(session, key, agent, at) {
+  open(session, key, agent, at, eventId) {
     const before = session.runs.get(key);
     const run = {
       key, agent, sessionId: session.id, startedAt: at, closedAt: null, outcome: null, message: before?.message ?? null, launch: null,
-      waitingAt: null, background: false, currentFile: null, lastTool: before?.lastTool ?? null, tools: before?.tools ?? 0, files: before?.files ?? new Map(), blockedLast: false,
+      waitingAt: null, background: false, currentFile: null, lastTool: before?.lastTool ?? null, tools: before?.tools ?? 0, files: before?.files ?? new Map(), blockedLast: null,
+      edited: before?.edited ?? new Set(), team: session.team, eventId, // the event behind the current state
     };
     session.runs.set(key, run);
     return run;
   }
 
-  close(run, at, outcome) {
-    Object.assign(run, { closedAt: at, outcome, waitingAt: null, currentFile: null });
+  close(run, at, outcome, eventId) {
+    Object.assign(run, { closedAt: at, outcome, eventId, waitingAt: null, currentFile: null });
   }
 
   // ---- What each event means --------------------------------------------------------------
@@ -99,7 +102,7 @@ export class Engine {
     session.endedAt = at;
     session.busy = false;
     session.asks = [];
-    for (const run of session.runs.values()) if (run.closedAt === null) this.close(run, at, 'cut');
+    for (const run of session.runs.values()) if (run.closedAt === null) this.close(run, at, 'cut', event.id);
     return 'idle';
   }
 
@@ -107,12 +110,13 @@ export class Engine {
     if (event.source !== 'agent') {
       session.prompts += 1;
       if (session.prompts === 1) session.command = event.command; // how this session began
+      session.team = isTeam(event.command) ? event.command : null; // a team command lasts until the next prompt
     }
     // A background agent that fails sends no SubagentStop. Claude only hears about it.
     const failed = event.status === 'failed' ? session.runs.get(event.reportedRun) : null;
     if (failed && failed.closedAt === null) this.reject(session, failed, event, at, 'The task stopped with an error');
     session.busy = true;
-    this.answer(session, null);
+    this.answer(session, null, event.id);
     return run ? undefined : 'working';
   }
 
@@ -124,8 +128,9 @@ export class Engine {
       const just = [...session.runs.values()].filter((other) => other.agent === launch.target && !other.launch && at - other.startedAt < 1000);
       if (just.length === 1) this.attach(just[0], launch);
     }
+    if (!run && event.tool === 'Skill' && isTeam(event.command)) session.team = event.command; // Claude started the team itself
     // A new call from somebody who was waiting means the question is settled.
-    this.answer(session, run?.key ?? null, at - 2000);
+    this.answer(session, run?.key ?? null, event.id, at - 2000);
     if (!run) { session.busy = true; return 'working'; }
     if (run.closedAt !== null) return 'idle'; // arrived after the stop
     run.lastTool = event.tool;
@@ -136,6 +141,7 @@ export class Engine {
   onPostToolUse(session, event, at, run) {
     this.finishTool(session, event, run);
     if (run && event.filePath) run.files.set(event.filePath, at);
+    if (run && event.filePath && WRITERS.has(event.tool)) run.edited.add(event.filePath);
     if (WRITERS.has(event.tool) && isProjectFile(event.filePath)) session.files.add(event.filePath);
     if (event.startedRun) this.link(session, event);
     return undefined;
@@ -148,7 +154,7 @@ export class Engine {
     const open = [...session.runs.values()].filter((other) => other.closedAt === null && other.agent === event.target);
     const victim = open.find((other) => other.launch === event.toolUseId) ?? (open.length === 1 && !open[0].launch ? open[0] : null);
     if (!victim) return undefined;
-    if (event.interrupted) this.close(victim, at, 'cut');
+    if (event.interrupted) this.close(victim, at, 'cut', event.id);
     else this.reject(session, victim, event, at, 'The task stopped with an error');
     return undefined;
   }
@@ -156,8 +162,10 @@ export class Engine {
   onToolBlocked(session, event, at, run) {
     if (event.toolUseId && session.blocked.has(event.toolUseId)) return undefined; // reported twice
     session.blocked.add(event.toolUseId ?? event.id);
-    this.answer(session, run?.key ?? null);
-    if (run) run.blockedLast = true;
+    this.answer(session, run?.key ?? null, event.id);
+    if (run) run.blockedLast = [event.message ?? 'Blocked', event.command ?? event.tool].filter(Boolean).join(': ');
+    // A hook, a rule or auto mode refused a shell command. Saying no yourself is not an alarm.
+    event.danger = SHELLS.has(event.tool) && event.message !== 'You declined it';
     return undefined;
   }
 
@@ -180,7 +188,7 @@ export class Engine {
       if (!asks.length) asks.push({ key, agent: MAIN, tool: null, at, noticed: true });
       for (const ask of asks) ask.noticed = true;
       const run = session.runs.get(key);
-      if (run && run.closedAt === null) run.waitingAt ??= at;
+      if (run && run.closedAt === null && run.waitingAt === null) Object.assign(run, { waitingAt: at, eventId: event.id });
       event = Object.assign(event, { agent: run?.agent ?? MAIN });
     }
     event.message = 'Waiting for your permission';
@@ -189,7 +197,7 @@ export class Engine {
 
   onSubagentStart(session, event, at) {
     if (!event.run) return undefined;
-    const run = this.open(session, event.run, event.agent, at);
+    const run = this.open(session, event.run, event.agent, at, event.id);
     // The start event does not say which task it is. That is certain only if one launch of this type is open.
     const named = session.launches.find((launch) => launch.run === event.run); // its result came first
     const open = named ? [named] : session.launches.filter((launch) => !launch.run && launch.target === event.agent);
@@ -201,20 +209,20 @@ export class Engine {
   onSubagentStop(session, event, at, run) {
     if (!run || run.closedAt !== null) return 'idle';
     const refused = session.asks.some((ask) => ask.key === run.key); // it asked, and stopped without going on
-    this.answer(session, run.key);
+    this.answer(session, run.key, event.id);
     if (refused) this.reject(session, run, event, at, 'Stopped without your permission');
-    else if (run.blockedLast) this.reject(session, run, event, at, 'Stopped after a blocked command');
-    else this.close(run, at, 'done');
+    else if (run.blockedLast) this.reject(session, run, event, at, run.blockedLast);
+    else this.close(run, at, 'done', event.id);
     this.handoff(session, run, at, 'back');
     return run.outcome;
   }
 
   onStop(session, event, at, run) {
     session.busy = false;
-    this.answer(session, null);
-    if (run) this.close(run, at, 'cut'); // finished responding is not the same as finished the task
+    this.answer(session, null, event.id);
+    if (run) this.close(run, at, 'cut', event.id); // finished responding is not the same as finished the task
     if (Array.isArray(event.openRuns)) {
-      for (const other of session.runs.values()) if (other.closedAt === null && !event.openRuns.includes(other.key)) this.close(other, at, 'cut');
+      for (const other of session.runs.values()) if (other.closedAt === null && !event.openRuns.includes(other.key)) this.close(other, at, 'cut', event.id);
     }
     return 'idle';
   }
@@ -222,11 +230,11 @@ export class Engine {
   /** You pressed Esc, or the API failed. The turn ends with every agent that it was waiting for. */
   onInterrupt(session, event, at) {
     session.busy = false;
-    this.answer(session, null);
+    this.answer(session, null, event.id);
     for (const run of session.runs.values()) {
       if (run.closedAt !== null || run.background) continue;
-      this.answer(session, run.key);
-      this.close(run, at, 'cut');
+      this.close(run, at, 'cut', event.id);
+      this.answer(session, run.key, event.id);
     }
     return 'idle';
   }
@@ -239,22 +247,22 @@ export class Engine {
     session.asks = session.asks.filter((ask) => !(ask.key === key && (ask.tool === event.tool || ask.noticed)));
     if (!run) return;
     run.tools += 1;
-    run.waitingAt = null;
-    if (event.ok) run.blockedLast = false;
+    if (run.waitingAt !== null) Object.assign(run, { waitingAt: null, eventId: event.id });
+    if (event.ok) run.blockedLast = null;
   }
 
   /** Forgets the permission questions of one agent (null: the main session), if asked before `until`. */
-  answer(session, key, until = Infinity) {
+  answer(session, key, eventId, until = Infinity) {
     session.asks = session.asks.filter((ask) => !((ask.key === key || ask.key === undefined) && ask.at <= until));
     const run = session.runs.get(key);
-    if (run && !session.asks.some((ask) => ask.key === key)) run.waitingAt = null;
+    if (run && run.waitingAt !== null && !session.asks.some((ask) => ask.key === key)) Object.assign(run, { waitingAt: null, eventId });
   }
 
   attach(run, launch) {
     launch.run = run.key;
     run.launch = launch.id;
     run.background ||= launch.background === true;
-    run.message = clip(launch.task, 100);
+    if (run.outcome !== 'rejected') run.message = clip(launch.task, 100); // the reason stays
   }
 
   /** The launch result names the run it started, which settles any doubt. */
@@ -267,10 +275,11 @@ export class Engine {
   }
 
   reject(session, run, event, at, message) {
-    this.close(run, at, 'rejected');
-    run.message = message;
+    const id = `${event.id}:rejected`;
+    this.close(run, at, 'rejected', id);
+    run.message = clip(message);
     session.counts.rejects += 1;
-    this.record({ ...event, agent: run.agent, attributed: true, hook: 'office:rejected' }, at, 'rejected', message);
+    this.record({ ...event, id, agent: run.agent, attributed: true, hook: 'office:rejected' }, at, 'rejected', message);
   }
 
   /** The manager comes from org.json. Claude Code itself started the agent from the main session. */
@@ -281,14 +290,23 @@ export class Engine {
     session.counts.handoffs += 1;
     const [from, to] = direction === 'out' ? [manager, agent] : [agent, manager];
     const message = direction === 'out' ? run.message ?? 'Task handed over' : 'Returned the work';
-    if (direction === 'out') session.handing.set(manager.id, { at, message: clip(`Handing work to ${agent.displayName}`, 100) });
-    this.record({ id: `${run.key}:${direction}:${at}`, sessionId: session.id, agent: from.id, attributed: false, hook: `office:handoff-${direction}` }, at, 'handoff', message, { toAgent: to.id, handoffSource: 'org-chart' });
+    const id = `${run.key}:${direction}:${at}`;
+    if (direction === 'out') session.handing.set(manager.id, { at, eventId: id, message: clip(`Handing work to ${agent.displayName}`, 100) });
+    this.record({ id, run: run.key, sessionId: session.id, agent: from.id, attributed: false, hook: `office:handoff-${direction}` }, at, 'handoff', message, { toAgent: to.id, handoffSource: 'org-chart' });
+  }
+
+  /** A new picture in the evidence folder. The server found the file; no hook says who made it. */
+  screenshot({ id, at, file, url }) {
+    if (this.seen.has(id)) return;
+    this.seen.add(id);
+    this.record({ id, sessionId: null, hook: 'office:screenshot', agent: 'unknown', filePath: file }, at, 'idle', `New screenshot: ${file.split('/').pop()}`, { url });
   }
 
   record(event, at, state, message, extra = {}) {
     this.feed.push({
       id: event.id, time: iso(at), sessionId: event.sessionId, hook: event.hook, agent: event.agent, state,
-      message: clip(message), toAgent: null, attributed: event.attributed === true, ...extra,
+      message: clip(message), toAgent: null, attributed: event.attributed === true,
+      tool: event.tool ?? null, filePath: event.filePath ?? null, run: event.run ?? null, ...(event.danger && { danger: true }), ...extra,
     });
     if (this.feed.length > RULES.feed * 4) this.feed.splice(0, this.feed.length - RULES.feed * 2);
   }
@@ -319,7 +337,7 @@ export class Engine {
   agentIn(session, id, now) {
     const runs = [...session.runs.values()].filter((run) => run.agent === id);
     const order = ['waiting', 'working', 'rejected', 'done', 'idle'];
-    const ranked = runs.map((run) => ({ run, state: this.isLive(session, now) || run.outcome === 'done' ? this.stateOf(run, now) : 'idle' }))
+    const ranked = runs.map((run) => ({ run, state: this.isLive(session, now) || (run.closedAt !== null && now - run.closedAt < RULES.doneSeconds * 1000) ? this.stateOf(run, now) : 'idle' }))
       .sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || b.run.startedAt - a.run.startedAt);
     // Starting again clears an earlier rejection.
     const newest = Math.max(...runs.map((run) => run.startedAt));
@@ -342,6 +360,9 @@ export class Engine {
       since: iso(since), currentFile: busy ? top.run.currentFile : null, lastTool: last?.lastTool ?? null,
       toolCount: runs.reduce((sum, run) => sum + run.tools, 0),
       filesTouched: [...files].sort((a, b) => b[1] - a[1]).slice(0, RULES.files).map(([file]) => file),
+      filesEdited: new Set(runs.flatMap((run) => [...run.edited])).size,
+      team: state === 'idle' || state === 'handoff' ? null : top.run.team,
+      eventId: state === 'handoff' ? handing.eventId : top?.run.eventId ?? null,
       sessionId: session.id,
     };
   }
@@ -363,11 +384,11 @@ export class Engine {
       const entries = scope.map((session) => ({ session, entry: this.agentIn(session, id, now) })).filter(({ entry }) => entry);
       const best = entries.sort((a, b) => (b.entry.state !== 'idle') - (a.entry.state !== 'idle')
         || (b.session === chosen) - (a.session === chosen) || b.session.lastAt - a.session.lastAt)[0];
-      return best?.entry ?? { id, state: 'idle', message: null, since: null, currentFile: null, lastTool: null, toolCount: 0, filesTouched: [], sessionId: null };
+      return best?.entry ?? { id, state: 'idle', message: null, since: null, currentFile: null, lastTool: null, toolCount: 0, filesTouched: [], filesEdited: 0, team: null, eventId: null, sessionId: null };
     });
     const lastAt = scope.reduce((max, session) => Math.max(max, session.lastAt), 0) || null;
     const asking = live.some((session) => session.asks.some((ask) => ask.noticed));
-    const asleep = lastAt === null || now - lastAt > RULES.sleepAfterSeconds * 1000 || !live.length;
+    const asleep = lastAt === null || now - lastAt > RULES.sleepAfterSeconds * 1000;
     const since = now - RULES.rateWindowMinutes * 60_000;
     while (this.times.length && this.times[0] < since - 60_000) this.times.shift();
     const runtimeEnd = !chosen || chosen.startedAt === null ? null : chosen.endedAt ?? (this.isStale(chosen, now) ? null : now);

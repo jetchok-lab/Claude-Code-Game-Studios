@@ -16,14 +16,37 @@
   header p { margin: 3px 0 0; color: #9DABC0; }
   #live { position: fixed; z-index: 2; left: 20px; bottom: 70px; width: 236px; padding: 9px 12px; border-radius: 6px; background: #080B14D9; pointer-events: none; font-variant-numeric: tabular-nums; }
   #live p { margin: 3px 0 0; color: #9DABC0; font-size: 12px; overflow-wrap: anywhere; }
-  #live .mode { display: flex; align-items: center; gap: 8px; margin: 0; color: #DCE8F5; font-size: 14px; }
   #live dl { display: grid; gap: 2px; margin: 6px 0 0; font-size: 12px; }
   #live dl div { display: flex; justify-content: space-between; gap: 6px; }
   #live dt { color: #9DABC0; } #live dd { margin: 0; font-weight: 600; white-space: nowrap; }
-  #live details { margin-top: 7px; font-size: 12px; pointer-events: auto; }
-  #live summary { cursor: pointer; color: #9DABC0; } #live summary:focus-visible { outline: 2px solid #00E5FF; outline-offset: 2px; }
-  #live ol { max-height: 26vh; overflow-y: auto; margin: 5px 0 0; padding: 0; list-style: none; } #live li { margin-top: 3px; overflow-wrap: anywhere; } #live time { color: #9DABC0; }
-  #views { position: fixed; z-index: 2; left: 20px; bottom: 18px; display: flex; flex-wrap: wrap; gap: 6px; right: 20px; }
+  #mode { display: flex; align-items: center; gap: 8px; margin: 7px 0 0; font-size: 14px; color: #DCE8F5; }
+
+  #log { position: fixed; z-index: 2; top: 18px; right: 20px; bottom: 70px; width: 272px; display: flex; flex-direction: column; border-radius: 6px; background: #080B14D9; font-size: 12px; }
+  #log .head { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px 6px 12px; }
+  #log h2, #card h2 { margin: 0; font-size: 14px; }
+  #log .head button { padding: 4px 10px; border: 1px solid #414957; border-radius: 6px; background: #151923; color: inherit; font: inherit; cursor: pointer; }
+  #log .head button[aria-pressed="true"] { border-color: #00E5FF; background: #0B3440; }
+  #log ol { flex: 1; overflow-y: auto; margin: 0; padding: 0 4px 8px; list-style: none; font-variant-numeric: tabular-nums; }
+  #log .row { display: flex; gap: 8px; width: 100%; padding: 4px 8px; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; }
+  #log .row > span:last-child { min-width: 0; }
+  #log .attributed .row { font-style: italic; }
+  #log button.row { cursor: pointer; } #log button.row:hover { background: #202635; }
+  #log .dot { margin-top: 4px; } #log time { color: #9DABC0; } #log .empty { padding: 4px 8px; color: #9DABC0; }
+  #card { position: fixed; z-index: 2; left: 20px; top: 112px; width: 272px; padding: 11px 13px; border-radius: 6px; background: #0D1320F2; border: 1px solid #414957; font-size: 12px; }
+  #card[hidden] { display: none; }
+  #card h2 { padding-right: 26px; }
+  #card .role { margin: 3px 0 8px; color: #9DABC0; }
+  #card .state { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; }
+  #card .task { margin: 3px 0 8px; overflow-wrap: anywhere; }
+  #card dl { display: grid; gap: 3px; margin: 0; } #card dl div { display: flex; justify-content: space-between; gap: 12px; }
+  #card dt { color: #9DABC0; white-space: nowrap; } #card dd { margin: 0; font-weight: 600; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+  #card .close { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; border: 0; border-radius: 4px; background: none; color: inherit; font-size: 18px; line-height: 1; cursor: pointer; }
+  #card .close:hover { background: #202635; }
+  #log button:focus-visible, #card button:focus-visible { outline: 2px solid #00E5FF; outline-offset: -1px; }
+  @media (max-width: 860px) { #log { display: none; } }
+  @media (max-height: 700px) { #card { top: 20px; z-index: 3; } }
+  #views { position: fixed; z-index: 2; left: 20px; bottom: 18px; display: flex; flex-wrap: wrap; gap: 6px; right: 20px; pointer-events: none; }
+  #views button { pointer-events: auto; }
   #views button { display: flex; align-items: center; gap: 7px; padding: 6px 11px 6px 6px; border: 1px solid #414957;
     border-radius: 6px; background: #151923E6; color: inherit; font: inherit; cursor: pointer; }
   #views button:hover { background: #202635; }
@@ -34,6 +57,7 @@
   .ready #status { display: none; }
 
   /* People: name labels, bubbles and symbols. Each .person sits at a point above a head. */
+  #labels[hidden] { display: none; }
   #labels { position: fixed; inset: 0; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .6s; }
   .ready #labels { opacity: 1; }
   .person { position: absolute; left: 0; top: 0; width: 0; height: 0; will-change: transform; }
@@ -43,6 +67,18 @@
     background: linear-gradient(#141B2DE0, #0A0F1CE0); border: 1px solid #5F7DB04D; border-left: 3px solid var(--dept);
     box-shadow: 0 2px 6px #0006, inset 0 1px 0 #8FE9FF2E; transition: opacity .18s; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--status); box-shadow: 0 0 5px var(--status); flex: none; }
+  .ring { position: relative; display: grid; place-items: center; width: 8px; height: 8px; flex: none; }
+  .ring.on { width: 15px; height: 15px; }
+  .ring.on::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(var(--status) var(--full, 0deg), #ffffff2e 0);
+    -webkit-mask: radial-gradient(closest-side, #0000 calc(100% - 2.2px), #000 calc(100% - 1.8px)); mask: radial-gradient(closest-side, #0000 calc(100% - 2.2px), #000 calc(100% - 1.8px)); }
+  .ring.on .dot { width: 6px; height: 6px; }
+  .tool { position: absolute; bottom: 27px; left: 0; width: 26px; height: 26px; margin-left: -13px; display: none; place-items: center; border-radius: 8px;
+    color: #BFF7FF; background: #141B2DF0; border: 1.5px solid #00E5FF; }
+  .tool svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .tool.on { display: grid; animation: pop 1.5s ease-out both; }
+  .talking .tool { bottom: -2px; margin-left: 0; left: 50px; }
+  @keyframes pop { 0% { transform: scale(.3); opacity: 0; } 12% { transform: scale(1.15); opacity: 1; } 20%, 85% { transform: scale(1); opacity: 1; } 100% { transform: translateY(-6px); opacity: 0; } }
+  .bubble[data-tone="bad"] { background: #C9283AF5; color: #fff; border-bottom-color: #FF9AA5; } .bubble[data-tone="bad"]::after { background: #C9283A; }
   .person[data-mode="dot"] .pill { height: 9px; padding: 0; border: 0; background: none; box-shadow: none; }
   .person[data-mode="dot"] .name { display: none; }
   .person[data-mode="dot"] .dot { width: 7px; height: 7px; border: 1px solid #0A0F1C; background: var(--dept); box-shadow: none; }
@@ -65,14 +101,14 @@
   @keyframes drift { 0% { transform: translate(6px, 8px) scale(.6); opacity: 0; } 20% { opacity: .95; } 75% { opacity: .8; } 100% { transform: translate(26px, -30px) scale(1.1); opacity: 0; } }
   @keyframes spark { 0% { transform: translate(0, 10px) rotate(0); opacity: 1; } 100% { transform: translate(var(--x), var(--y)) rotate(120deg); opacity: 0; } }
 
-  #test-panel { position: fixed; z-index: 2; top: 18px; right: 20px; width: 272px; padding: 12px; border-radius: 8px; background: #0D1320F2; border: 1px solid #414957; }
+  #test-panel { position: fixed; z-index: 4; top: 18px; right: 20px; width: 272px; padding: 12px; border-radius: 8px; background: #0D1320F2; border: 1px solid #414957; }
   #test-panel h2 { margin: 0; font-size: 14px; }
   #test-panel p { margin: 3px 0 0; color: #9DABC0; font-size: 12px; min-height: 16px; }
   #test-panel div { margin-bottom: 8px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; }
   #test-panel button { padding: 7px 6px; border: 1px solid #414957; border-radius: 6px; background: #202635; color: inherit; font: inherit; cursor: pointer; }
   #test-panel button:hover { background: #2B3347; }
   #test-panel button:focus-visible { outline: 2px solid #00E5FF; outline-offset: 2px; }
-  @media (prefers-reduced-motion: reduce) { .symbol i { animation: none; } .sleep i:first-child { opacity: 1; } .cheer i { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .symbol i, .tool.on { animation: none; } .sleep i:first-child { opacity: 1; } .cheer i { opacity: 0; } }
 </style>
 <script type="importmap">
 {
@@ -87,7 +123,8 @@
 <canvas id="scene" aria-label="3D view of the studio office. Drag to orbit, scroll to zoom, right-drag to pan."></canvas>
 <header>
   <h1>Studio Office</h1>
-  <p>Drag to orbit, scroll to zoom, right-drag to pan</p>
+  <p>Drag to orbit, scroll to zoom, click a person</p>
+  <p id="mode"></p>
 </header>
 <nav id="views" aria-label="Camera views"></nav>
 <div id="status" role="status">Opening the office…</div>

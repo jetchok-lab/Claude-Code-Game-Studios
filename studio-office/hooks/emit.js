@@ -30,13 +30,16 @@ function whoOf(input, hook) {
   return hook === 'Notification' ? { agent: 'unknown', attributed: false } : { agent: MAIN_SESSION, attributed: true };
 }
 
+/** True for a command of this project. Any other name is not recorded. */
+const isSkill = (name) => existsSync(path.join(CHECKOUT, '.claude', 'skills', name));
+
 function toolFields(input) {
   const tool = id(input.tool_name);
   const args = input.tool_input ?? {};
   return {
     tool,
     filePath: FILE_TOOLS.has(tool) ? safePath(args.file_path ?? args.notebook_path, CHECKOUT, homedir()) : null,
-    command: SHELLS.has(tool) ? commandSummary(args.command) : null,
+    command: SHELLS.has(tool) ? commandSummary(args.command) : tool === 'Skill' ? slashCommand(`/${args.skill}`, isSkill) : null,
     toolUseId: id(input.tool_use_id),
     // Starting a subagent: its type and the short label of its task, never the prompt.
     ...(tool === 'Agent' || tool === 'Task' ? { target: id(args.subagent_type), task: safeText(args.description, 100) } : {}),
@@ -66,7 +69,7 @@ const RECORD = {
       const reportedRun = id(/<task-id>([\w-]{1,80})<\/task-id>/.exec(report)?.[1]);
       return [{ message: status === 'failed' ? 'A background agent failed' : 'A background agent reported back', source: 'agent', status, reportedRun }];
     }
-    const command = slashCommand(input.prompt, (name) => existsSync(path.join(CHECKOUT, '.claude', 'skills', name)));
+    const command = slashCommand(input.prompt, isSkill);
     return [{ command, message: command ? `Started ${command}` : 'Prompt submitted' }];
   },
   PreToolUse: (input) => [toolFields(input)],

@@ -158,8 +158,28 @@ export class NavMap {
     return true;
   }
 
+  /** Like findPath, but also keeps clear of people: `avoid` is a list of { x, z }. */
+  findPath(start, goal, avoid = null) {
+    if (!avoid?.length) return this.search(start, goal);
+    const { cell } = this.data;
+    const closed = [];
+    const reach = 0.72;
+    for (const { x, z } of avoid) {
+      for (let dz = -reach; dz <= reach; dz += cell / 2) {
+        for (let dx = -reach; dx <= reach; dx += cell / 2) {
+          if (dx * dx + dz * dz > reach * reach) continue;
+          const i = this.cellAt(x + dx, z + dz);
+          if (i >= 0 && this.open[i]) { this.open[i] = 0; closed.push(i); }
+        }
+      }
+    }
+    const path = this.isOpen(goal.x, goal.z) ? this.search(start, goal) : null;
+    for (const i of closed) this.open[i] = 1;
+    return path;
+  }
+
   /** A* over the grid, then straightened. Returns points from start to goal, or null. */
-  findPath(start, goal) {
+  search(start, goal) {
     const from = this.isOpen(start.x, start.z) ? start : this.nearestOpen(start.x, start.z);
     const to = this.isOpen(goal.x, goal.z) ? goal : this.nearestOpen(goal.x, goal.z);
     if (!from || !to) return null;

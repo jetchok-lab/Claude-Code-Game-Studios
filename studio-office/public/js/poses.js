@@ -139,6 +139,33 @@ export const GESTURES = {
   } },
 };
 
+/** Short actions on request, from u = 0 to 1. `c.side` is -1 when the other person is on the left. */
+export const ACTS = {
+  /** Standing: reaches forward and down to put a folder on a desk. */
+  give: { seconds: 1, apply(p, c, u) {
+    const k = hold(u, 0, 0.45, 0.6, 1);
+    p[P.chestLean] += k * 0.34;
+    p[P.nod] += k * 0.16;
+    pull(p, 0, -0.14, 1.12, -0.6, k); pull(p, 1, 0.14, 1.12, -0.6, k);
+  } },
+  /** Seated: turns to the visitor and takes the folder. */
+  take: { seconds: 1.5, apply(p, c, u) {
+    const k = hold(u, 0, 0.3, 0.6, 1);
+    p[P.chestYaw] -= k * c.side * 0.5;
+    p[P.turn] = mix(p[P.turn], -c.side * 0.7, k);
+    p[P.nod] -= k * 0.12;
+    const arm = c.side < 0 ? 0 : 1;
+    pull(p, arm, c.side * 0.52, p[P.y] + 0.42, -0.32, k);
+  } },
+  /** Standing: bends over the work on a desk to read it. */
+  review: { seconds: 3.2, apply(p, c, u) {
+    const k = hold(u, 0, 0.16, 0.84, 1);
+    p[P.chestLean] += k * 0.28;
+    p[P.nod] += k * 0.3;
+    pull(p, 0, -0.1, 1.1, -0.5, k); pull(p, 1, 0.05, p[P.y] + 0.52, -0.25, k);
+  } },
+};
+
 /** Each pose writes all values into `p`. `c` is the person's context (see cast.js). */
 export const POSES = {
   sit(p, c) { sitBase(p, c); alive(p, c); },
@@ -167,6 +194,25 @@ export const POSES = {
     p[P.turn] = c.monitors > 1 ? ease(sin(t * 0.25 + f) * 4 + 0.5) * 0.44 - 0.22 : p[P.turn] * 0.5;
     p[P.tilt] = 0.03;
     feet(p, -0.13, -0.46, 0.14, -0.4);
+  },
+
+  /** At the War Room table: leaning in, hands on the table, explaining something now and then. */
+  meeting(p, c) {
+    const t = c.time;
+    const f = c.phase * 40;
+    (c.seated ? sitBase : standBase)(p, c);
+    alive(p, c);
+    const k = 1 / c.height;
+    const point = ease((sin(t * 0.47 + f) - 0.35) * 4);
+    if (c.seated) {
+      hands(p, -0.2, 1.06 * k, -0.5, 0.2, 1.06 * k, -0.5);
+      both(p, P.elbow, 1);
+      both(p, P.twist, 0);
+      p[P.chestLean] = 0.14;
+    }
+    pull(p, 1, 0.16 + sin(t * 2.1 + f) * 0.05, p[P.y] + 0.42 + sin(t * 3.1 + f) * 0.04, -0.42, point);
+    p[P.nod] = 0.08 + sin(t * 1.3 + f) * 0.05;
+    p[P.turn] = sin(t * 0.33 + f) * 0.5;
   },
 
   walk(p, c) {

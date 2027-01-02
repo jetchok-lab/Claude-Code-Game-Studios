@@ -15,6 +15,7 @@ import { Cast } from './cast.js';
 import { Labels } from './labels.js';
 import { createTestPanel } from './test-panel.js';
 import { connectLive } from './live.js';
+import { createPanels } from './panels.js';
 import { buildNav, isNavMap, navDifference } from './navigation.js';
 import * as agents from '../agents.js';
 
@@ -62,12 +63,19 @@ function addPeople(office, org, nav) {
   const head = new THREE.Vector3();
   agents.connect(present, {
     hasDesk: (deskId) => office.desks.has(deskId),
-    perform: (id, activity) => cast.perform(id, activity),
+    perform: (id, activity, seconds) => cast.perform(id, activity, seconds),
     walk: (id, deskId, carry) => cast.walk(id, deskId, carry),
+    meet: (id) => cast.meet(id),
+    act: (id, name, towards) => cast.act(id, name, towards),
+    settle: (id, place, activity) => cast.settle(id, place, activity),
+    carry: (id, color) => cast.setCarry(id, color),
+    isHome: (id) => cast.isHome(id),
     show: (id, status) => labels.show(id, status),
-    say(id, text, seconds) {
-      cast.talk(id, seconds);
-      labels.say(id, text, seconds);
+    tool: (id, icon) => labels.tool(id, icon),
+    say(id, text, seconds, tone) {
+      if (text) cast.talk(id, Math.min(seconds, 4));
+      else cast.stopTalking(id);
+      labels.say(id, text, seconds, tone);
     },
     focus(id) {
       labels.chosen = id;
@@ -80,7 +88,8 @@ function addPeople(office, org, nav) {
     agents.tick(delta);
   };
   Object.assign(office, { cast, labels, agents });
-  office.live = connectLive(office);
+  const panels = office.panels = createPanels(office, calm);
+  office.live = connectLive(office, panels);
   createTestPanel(office, labels, () => office.live.refresh());
 }
 
@@ -109,6 +118,7 @@ async function start() {
     surfaces: new Map(), // name -> updatable wall screen
     racks: new Map(), // engine id -> rack
     anchors: new Map(), // named points on interactive objects
+    meeting: [], // the chairs in the War Room, described like desks
     clocks: [],
     tickers: new Set(), // (elapsedSeconds, delta) => void, called every frame
     /** Shadows are baked once. Call this after moving or adding a shadow caster. */
@@ -154,7 +164,7 @@ async function start() {
     renderer.setSize(w, h, false);
     composer.setPixelRatio(pixelRatio);
     composer.setSize(w, h);
-    rig.resize(w, h);
+    rig.resize(w, h, office.panels.width());
   };
   window.addEventListener('resize', () => { needsResize = true; });
   resize();
@@ -167,6 +177,7 @@ async function start() {
     fly(keys[event.key]);
   });
   function fly(id) {
+    office.panels.shut({ back: false });
     rig.goTo(id, calm.matches ? 0 : CAMERA.transitionSeconds);
     for (const button of document.querySelectorAll('#views button')) button.toggleAttribute('aria-current', button.dataset.view === id);
   }
