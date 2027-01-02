@@ -4,6 +4,7 @@ import { createReadStream } from 'node:fs';
 import { readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { guardState } from './privacy/installed.js';
 import { rackForEngine, readEngine } from './engine-config.js';
 import { isNavMap } from './public/js/navigation.js';
 import { EVIDENCE_DIR, IMAGE_TYPES } from './status/board.js';
@@ -167,5 +168,7 @@ server.listen(PORT, HOST, async () => {
   console.log(`Studio Office: http://localhost:${PORT}`);
   const { name, hint } = store.project.project;
   console.log(store.projectRoot ? `Game project: ${name ?? 'no title found'} (${store.projectRoot})` : `Game project: ${hint}. Choose it with: npm run project -- /path/to/the/game`);
+  const guard = guardState(HERE);
+  if (guard !== 'installed') console.log(`The Git privacy check is ${guard}. Run: npm run protect`);
   if (!store.recording) console.log('Another Studio Office server is already recording, so this one only shows the status.');
 });

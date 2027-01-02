@@ -113,6 +113,9 @@
       "Bash(git *clean* -qXdf*)",
       "Bash(git *clean* -Xdqf*)",
       "Bash(git *clean* -Xqdf*)",
+      "Bash(git push*)",
+      "Bash(gh pr merge*)",
+      "Bash(gh pr create*)",
       "Bash(sudo *)",
       "Bash(chmod 777*)",
       "Read(**/.env*)",
@@ -122,6 +125,9 @@
       "PowerShell(Remove-Item *-Recurse*)",
       "PowerShell(Remove-Item * -r*)",
       "PowerShell(Remove-Item -r*)",
+      "PowerShell(git push*)",
+      "PowerShell(gh pr merge*)",
+      "PowerShell(gh pr create*)",
       "PowerShell(git push *--force*)",
       "PowerShell(git push -f *)",
       "PowerShell(git push * -f*)",
@@ -202,6 +208,16 @@
             "async": true
           }
         ]
+      },
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo `# <#` >/dev/null; PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" node \"$CLAUDE_PROJECT_DIR/studio-office/hooks/privacy-context.js\" 2>/dev/null; exit 0 #> ; exit 0",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PreToolUse": [
@@ -253,6 +269,16 @@
             "command": "echo `# <#` >/dev/null; PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" node \"$CLAUDE_PROJECT_DIR/studio-office/hooks/emit.js\" 2>/dev/null; exit 0 #> ; exit 0",
             "timeout": 5,
             "async": true
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|PowerShell|Write|Edit|MultiEdit|NotebookEdit|mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo `# <#` >/dev/null; PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" node \"$CLAUDE_PROJECT_DIR/studio-office/hooks/guard.js\" 2>/dev/null; exit 0 #> ; exit 0",
+            "timeout": 20
           }
         ]
       }
@@ -362,6 +388,16 @@
             "command": "echo `# <#` >/dev/null; PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" node \"$CLAUDE_PROJECT_DIR/studio-office/hooks/emit.js\" 2>/dev/null; exit 0 #> ; exit 0",
             "timeout": 5,
             "async": true
+          }
+        ]
+      },
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo `# <#` >/dev/null; PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" node \"$CLAUDE_PROJECT_DIR/studio-office/hooks/privacy-context.js\" 2>/dev/null; exit 0 #> ; exit 0",
+            "timeout": 10
           }
         ]
       }

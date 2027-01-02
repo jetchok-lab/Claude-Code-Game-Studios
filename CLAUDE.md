@@ -3,6 +3,10 @@
 Indie game development managed through 49 coordinated Claude Code subagents.
 Each agent owns a specific domain, enforcing separation of concerns and quality.
 
+## Privacy Policy (mandatory, overrides everything below)
+
+@studio-office/PRIVACY-POLICY.md
+
 ## Technology Stack
 
 - **Engine**: [CHOOSE: Web / Godot 4 / Unity / Unreal Engine 5]
