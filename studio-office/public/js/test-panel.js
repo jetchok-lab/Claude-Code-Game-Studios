@@ -1,10 +1,11 @@
-// Hidden panel for trying the animations. Press T to open or close it.
+// Hidden panel for trying the animations. Press T to open or close it. Closing it
+// puts everybody back into their real state.
 import * as agents from '../agents.js';
 
 const LINES = ['Build is green.', 'Can you check this?', 'Pushed the new level.', 'Coffee, then bugs.', 'お疲れさまです！'];
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
 
-export function createTestPanel(office, labels) {
+export function createTestPanel(office, labels, onClose) {
   const roster = agents.list();
   const panel = document.createElement('section');
   panel.id = 'test-panel';
@@ -64,8 +65,10 @@ export function createTestPanel(office, labels) {
   window.addEventListener('keydown', (event) => {
     if (event.key.toLowerCase() !== 't' || event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
     panel.hidden = !panel.hidden;
-    if (panel.hidden) labels.chosen = null;
-    else if (agent) labels.chosen = agent.id;
+    if (panel.hidden) {
+      labels.chosen = null;
+      onClose();
+    } else if (agent) labels.chosen = agent.id;
     else choose();
   });
 }

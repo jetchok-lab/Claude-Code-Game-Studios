@@ -191,6 +191,17 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo `# <#` >/dev/null; PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" node \"$CLAUDE_PROJECT_DIR/studio-office/hooks/emit.js\" 2>/dev/null; exit 0 #> ; exit 0",
+            "timeout": 5,
+            "async": true
+          }
+        ]
       }
     ],
     "PreToolUse": [
@@ -233,6 +244,17 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo `# <#` >/dev/null; PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" node \"$CLAUDE_PROJECT_DIR/studio-office/hooks/emit.js\" 2>/dev/null; exit 0 #> ; exit 0",
+            "timeout": 5,
+            "async": true
+          }
+        ]
       }
     ],
     "PostToolUse": [
@@ -250,6 +272,17 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo `# <#` >/dev/null; PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" node \"$CLAUDE_PROJECT_DIR/studio-office/hooks/emit.js\" 2>/dev/null; exit 0 #> ; exit 0",
+            "timeout": 5,
+            "async": true
+          }
+        ]
       }
     ],
     "Notification": [
@@ -260,6 +293,17 @@
             "type": "command",
             "command": "echo `# <#` >/dev/null; bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/notify.sh\"; exit $? #> ; exit 0",
             "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo `# <#` >/dev/null; PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" node \"$CLAUDE_PROJECT_DIR/studio-office/hooks/emit.js\" 2>/dev/null; exit 0 #> ; exit 0",
+            "timeout": 5,
+            "async": true
           }
         ]
       }
@@ -287,6 +331,16 @@
             "async": true
           }
         ]
+      },
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo `# <#` >/dev/null; PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" node \"$CLAUDE_PROJECT_DIR/studio-office/hooks/emit.js\" 2>/dev/null; exit 0 #> ; exit 0",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "SubagentStart": [
@@ -297,6 +351,17 @@
             "type": "command",
             "command": "echo `# <#` >/dev/null; bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/log-agent.sh\"; exit $? #> ; exit 0",
             "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo `# <#` >/dev/null; PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" node \"$CLAUDE_PROJECT_DIR/studio-office/hooks/emit.js\" 2>/dev/null; exit 0 #> ; exit 0",
+            "timeout": 5,
+            "async": true
           }
         ]
       }
@@ -314,6 +379,118 @@
             "type": "command",
             "command": "echo `# <#` >/dev/null; bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/validate-agent-artifact.sh\"; exit $? #> ; exit 0",
             "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo `# <#` >/dev/null; PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" node \"$CLAUDE_PROJECT_DIR/studio-office/hooks/emit.js\" 2>/dev/null; exit 0 #> ; exit 0",
+            "timeout": 5,
+            "async": true
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo `# <#` >/dev/null; PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" node \"$CLAUDE_PROJECT_DIR/studio-office/hooks/emit.js\" 2>/dev/null; exit 0 #> ; exit 0",
+            "timeout": 5,
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo `# <#` >/dev/null; PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" node \"$CLAUDE_PROJECT_DIR/studio-office/hooks/emit.js\" 2>/dev/null; exit 0 #> ; exit 0",
+            "timeout": 5,
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PostToolBatch": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo `# <#` >/dev/null; PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" node \"$CLAUDE_PROJECT_DIR/studio-office/hooks/emit.js\" 2>/dev/null; exit 0 #> ; exit 0",
+            "timeout": 5,
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo `# <#` >/dev/null; PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" node \"$CLAUDE_PROJECT_DIR/studio-office/hooks/emit.js\" 2>/dev/null; exit 0 #> ; exit 0",
+            "timeout": 5,
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PermissionDenied": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo `# <#` >/dev/null; PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" node \"$CLAUDE_PROJECT_DIR/studio-office/hooks/emit.js\" 2>/dev/null; exit 0 #> ; exit 0",
+            "timeout": 5,
+            "async": true
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo `# <#` >/dev/null; PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" node \"$CLAUDE_PROJECT_DIR/studio-office/hooks/emit.js\" 2>/dev/null; exit 0 #> ; exit 0",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo `# <#` >/dev/null; PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" node \"$CLAUDE_PROJECT_DIR/studio-office/hooks/emit.js\" 2>/dev/null; exit 0 #> ; exit 0",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo `# <#` >/dev/null; PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" node \"$CLAUDE_PROJECT_DIR/studio-office/hooks/emit.js\" 2>/dev/null; exit 0 #> ; exit 0",
+            "timeout": 5
           }
         ]
       }
