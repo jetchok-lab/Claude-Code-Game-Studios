@@ -11,6 +11,11 @@ import { buildShell } from './shell.js';
 import { buildZones } from './zones.js';
 import { buildLighting } from './lighting.js';
 import { createCameraRig } from './camera.js';
+import { Cast } from './cast.js';
+import { Labels } from './labels.js';
+import { createTestPanel } from './test-panel.js';
+import { buildNav, isNavMap, navDifference } from './navigation.js';
+import * as agents from '../agents.js';
 
 const MAX_PIXEL_RATIO = 2;
 const MIN_QUALITY = 0.5;
@@ -26,6 +31,55 @@ async function loadEngine() {
     console.warn('Could not read the project engine; all racks stay dark.', error);
     return { name: null, source: null, rack: null };
   }
+}
+
+async function loadJson(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+  return response.json();
+}
+
+/**
+ * The walking map from nav.json, if it still matches the furniture. Otherwise the map
+ * just measured, which also replaces the file. A few cells may differ between browsers.
+ */
+async function loadNav(measured) {
+  const saved = await loadJson('/api/nav').catch(() => null);
+  if (isNavMap(saved) && navDifference(saved, measured) < 2e-4) return saved;
+  const response = await fetch('/api/nav', { method: 'PUT', body: JSON.stringify(measured) }).catch(() => null);
+  console.info(response?.ok ? 'The furniture changed, so nav.json was updated.' : 'nav.json does not match the furniture and could not be saved.');
+  return measured;
+}
+
+/** Puts the people in the office and connects them to agents.js. */
+function addPeople(office, org, nav) {
+  const cast = new Cast(office, org, nav);
+  const labels = new Labels(office, cast, org.agents);
+  cast.still = calm.matches;
+  calm.addEventListener('change', () => { cast.still = calm.matches; });
+  const present = org.agents.filter(({ id }) => cast.actors.has(id));
+  const head = new THREE.Vector3();
+  agents.connect(present, {
+    hasDesk: (deskId) => office.desks.has(deskId),
+    perform: (id, activity) => cast.perform(id, activity),
+    walk: (id, deskId, carry) => cast.walk(id, deskId, carry),
+    show: (id, status) => labels.show(id, status),
+    say(id, text, seconds) {
+      cast.talk(id, seconds);
+      labels.say(id, text, seconds);
+    },
+    focus(id) {
+      labels.chosen = id;
+      cast.crown(id, head).y -= 1;
+      office.rig.focusOn(head, [10, 7], calm.matches ? 0 : CAMERA.transitionSeconds);
+    },
+  });
+  office.update = (delta) => { // people move first, then the camera, then the labels
+    cast.update(delta);
+    agents.tick(delta);
+  };
+  Object.assign(office, { cast, labels, agents });
+  createTestPanel(office, labels);
 }
 
 async function start() {
@@ -62,6 +116,7 @@ async function start() {
   buildLighting(office);
   buildShell(office);
   buildZones(office);
+  const measured = buildNav(office.kit.footprints());
   scene.add(office.kit.build());
   delete office.kit;
   renderer.shadowMap.autoUpdate = false;
@@ -69,6 +124,12 @@ async function start() {
 
   const rig = createCameraRig(canvas);
   Object.assign(office, { camera: rig.camera, controls: rig.controls, goTo: rig.goTo, rig });
+
+  const org = await loadJson('/api/org').catch((cause) => {
+    throw new Error('The page is newer than the running server. In Terminal, press Ctrl+C to stop the server, run "npm start" in studio-office again, then reload this page.', { cause });
+  });
+  const nav = await loadNav(measured);
+  addPeople(office, org, nav);
 
   // High-density screens need fewer edge samples, and they have the most pixels to fill.
   const samples = window.devicePixelRatio > 1 ? 2 : 4;
@@ -157,7 +218,9 @@ async function start() {
       minute = now;
       for (const paint of office.clocks) paint();
     }
+    office.update(Math.min(delta, 0.1));
     rig.update(Math.min(delta, 0.1));
+    office.labels.update(delta);
     composer.render(delta);
   });
 
@@ -167,5 +230,8 @@ async function start() {
 
 start().catch((error) => {
   console.error(error);
-  document.getElementById('status').textContent = 'The office could not start. This page needs WebGL 2. Details are in the browser console.';
+  const hasWebGL = document.createElement('canvas').getContext('webgl2') !== null;
+  document.getElementById('status').textContent = hasWebGL
+    ? `The office could not start. ${error.message}`
+    : 'The office could not start, because this browser has no WebGL 2. Try another browser, or turn on graphics acceleration in its settings.';
 });

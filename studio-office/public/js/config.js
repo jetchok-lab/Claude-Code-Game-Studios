@@ -36,6 +36,17 @@ export const ZONES = {
   entrance: { name: 'Entrance and Owner Desk', bounds: [-30, -14.5, 9.2, 20] },
 };
 
+/** Concrete columns, [x, z]. Placed so that, in the default view, no column or beam crosses a pod. */
+export const COLUMNS = [[-12.4, -8.6], [5.6, -9.8], [-17.6, 8.4], [13.2, 8.6]];
+
+/** Height of the walking surface: the Director Suite is one step up. */
+export function floorHeight(x, z) {
+  const [, maxX, , maxZ] = ZONES.directors.bounds;
+  if (x < maxX && z < maxZ) return ROOM.platformHeight;
+  const atDoor = x > -18.6 && x < -15.9 && z < maxZ + 0.9;
+  return atDoor ? ROOM.platformHeight * (1 - (z - maxZ) / 0.9) : 0;
+}
+
 /** Viewing angle shared by every preset. Azimuth 45 puts the camera front-right. */
 export const CAMERA = {
   elevationDeg: 35,

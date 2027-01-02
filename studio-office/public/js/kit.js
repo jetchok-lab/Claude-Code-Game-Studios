@@ -3,7 +3,8 @@
 // kit.build(), which turns every (geometry, material) pair into one InstancedMesh.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { PALETTE } from './config.js';
+import { PALETTE, floorHeight } from './config.js';
+import { centre, convexHull } from './navigation.js';
 import * as tex from './textures.js';
 
 export function createMaterials() {
@@ -93,7 +94,50 @@ export class Kit {
     _quaternion.setFromEuler(rot ? _euler.set(rot[0], rot[1], rot[2]) : _euler.set(0, 0, 0));
     const matrix = new THREE.Matrix4().compose(_position.set(x, y, z), _quaternion, _scale.set(sx, sy, sz));
     if (parent) matrix.premultiply(parent);
-    this.buckets.get(key).items.push({ matrix, color });
+    const item = { matrix, color, mesh: null, index: -1 };
+    this.buckets.get(key).items.push(item);
+    this.recording?.push(item);
+  }
+
+  /** Runs `fn` and returns the instances it added, so they can be moved after build(). */
+  record(fn) {
+    const outer = this.recording;
+    this.recording = [];
+    fn();
+    const items = this.recording;
+    this.recording = outer;
+    return items;
+  }
+
+  /**
+   * Floor outlines of everything a walker could bump into: [x, z] hulls of each
+   * instance's bounding box, where it stands between ankle and head height.
+   */
+  footprints() {
+    const outlines = [];
+    const corner = new THREE.Vector3();
+    for (const { geometry, material, items } of this.buckets.values()) {
+      if (NO_RECEIVE.has(material) && material !== 'glass') continue;
+      const shape = this.geometries.get(geometry);
+      shape.computeBoundingBox();
+      const { min, max } = shape.boundingBox;
+      for (const { matrix } of items) {
+        const points = [];
+        let low = Infinity;
+        let high = -Infinity;
+        for (let i = 0; i < 8; i++) {
+          corner.set(i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z).applyMatrix4(matrix);
+          points.push([corner.x, corner.z]);
+          low = Math.min(low, corner.y);
+          high = Math.max(high, corner.y);
+        }
+        const hull = convexHull(points);
+        const [cx, cz] = centre(hull);
+        const floor = floorHeight(cx, cz);
+        if (high > floor + 0.25 && low < floor + 2.2) outlines.push(hull);
+      }
+    }
+    return outlines;
   }
 
   /** Box centred on x/z whose underside is at y. */
@@ -142,6 +186,8 @@ export class Kit {
       mesh.name = `inst:${key}`;
       const tinted = items.some((item) => item.color);
       items.forEach((item, i) => {
+        item.mesh = mesh;
+        item.index = i;
         mesh.setMatrixAt(i, item.matrix);
         if (tinted) mesh.setColorAt(i, item.color ? tint.set(item.color) : white);
       });

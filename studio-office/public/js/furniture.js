@@ -138,7 +138,7 @@ export function workstation(office, desk, accent, index) {
   kit.box('metal', m, 0, top + 0.03, d * 0.2, 0.56, 0.008, 0.15);
   kit.box('black', m, 0.5, top, d * 0.2, 0.26, 0.008, 0.26);
   kit.round('metal', m, 0.5, top + 0.008, d * 0.2, 0.07, 0.035, 0.12, 0.016);
-  mug(office, m, -0.56, top, d * 0.22, index);
+  const mugParts = kit.record(() => mug(office, m, -0.56, top, d * 0.22, index));
   if (senior) deskLamp(office, m, -w / 2 + 0.24, top, -0.16);
   if (role === 'lead') kit.round('charcoal', m, w / 2 - 0.25, top, 0.18, 0.26, 0.05, 0.34, 0.01); // document tray
 
@@ -156,7 +156,7 @@ export function workstation(office, desk, accent, index) {
     ));
   }
 
-  officeChair(office, frame(desk.seat.x, desk.seat.y, desk.seat.z, desk.rotationY), accent, role === 'director' || role === 'owner');
+  const chair = kit.record(() => officeChair(office, frame(desk.seat.x, desk.seat.y, desk.seat.z, desk.rotationY), accent, role === 'director' || role === 'owner'));
 
   // Empty anchors for later features.
   const anchor = new THREE.Object3D();
@@ -176,6 +176,8 @@ export function workstation(office, desk, accent, index) {
     anchor,
     seatAnchor,
     monitors,
+    chair, // kit instances, so the chair can roll
+    mug: { parts: mugParts, color: MUGS[index % MUGS.length] },
   };
 }
 
