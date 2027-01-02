@@ -23,6 +23,7 @@ export function createCameraRig(canvas) {
   const home = { polar: (90 - CAMERA.elevationDeg) * RAD, azimuth: CAMERA.azimuthDeg * RAD };
   const spherical = new THREE.Spherical();
   let frustum = { width: 1, height: 1 };
+  let aside = 0; // share of the free width that the panels on the left cover; counts only up close
   let tween = null;
   let current = PRESETS[0];
   let before = null; // the view to return to after looking over a shoulder
@@ -63,12 +64,26 @@ export function createCameraRig(canvas) {
   function overShoulder(point, yaw, seconds = CAMERA.transitionSeconds) {
     tracked = null;
     before ??= now();
-    const azimuth = Math.atan2(Math.sin(yaw + 0.3), Math.cos(yaw + 0.3));
-    const zoom = Math.min(frustum.width / 4.4, frustum.height / 2.9);
-    return fly(point.clone(), null, seconds, { target: point.clone(), polar: 58 * RAD, azimuth, zoom, distance: 5 });
+    const azimuth = Math.atan2(Math.sin(yaw + 0.36), Math.cos(yaw + 0.36));
+    return closeUp(point, azimuth, 50, [2.9, 2.3], 5, seconds);
   }
 
-  /** Back to the view from before overShoulder(). */
+  /** Stands straight in front of a wall screen of [width, height] that faces `yaw`. Ends like overShoulder(). */
+  function face(point, yaw, [width, height], seconds = CAMERA.transitionSeconds) {
+    tracked = null;
+    before ??= now();
+    return closeUp(point, Math.atan2(Math.sin(yaw), Math.cos(yaw)), 84, [width * 1.12, height * 1.3], 4, seconds);
+  }
+
+  /** Fits [width, height] world units around a point into the part of the page that no panel covers. */
+  function closeUp(point, azimuth, polarDeg, [width, height], distance, seconds) {
+    const zoom = Math.min(frustum.width * (1 - aside) / width, frustum.height / height);
+    const shift = aside / 2 * frustum.width / zoom;
+    const target = new THREE.Vector3(point.x - Math.cos(azimuth) * shift, point.y, point.z + Math.sin(azimuth) * shift);
+    return fly(target, null, seconds, { target, polar: polarDeg * RAD, azimuth, zoom, distance });
+  }
+
+  /** Back to the view from before overShoulder() or face(). */
   function leave(seconds = CAMERA.transitionSeconds) {
     tracked = null;
     if (!before) return;
@@ -156,6 +171,7 @@ export function createCameraRig(canvas) {
   /** `covered` is the width in pixels on the right that a panel hides; the view is centred in the rest. */
   function resize(width, height, covered = 0) {
     const free = width - covered;
+    aside = covered ? 302 / free : 0;
     const aspect = free / height;
     const view = Math.max(CAMERA.viewHeight, CAMERA.viewWidth / aspect);
     const wasAtPreset = current && !tween && Math.abs(camera.zoom - zoomFor(current.size)) < 1e-3;
@@ -169,5 +185,5 @@ export function createCameraRig(canvas) {
     camera.updateProjectionMatrix();
   }
 
-  return { camera, controls, goTo, focusOn, overShoulder, leave, track, update, resize, get close() { return before !== null; }, get moving() { return tween !== null; } };
+  return { camera, controls, goTo, focusOn, overShoulder, face, leave, track, update, resize, get close() { return before !== null; }, get moving() { return tween !== null; } };
 }

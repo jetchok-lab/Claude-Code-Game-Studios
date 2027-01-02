@@ -7,7 +7,8 @@
   "engines": { "node": ">=18" },
   "scripts": {
     "start": "node server.js",
+    "project": "node scripts/set-project.mjs",
     "org": "node scripts/build-org.mjs",
-    "verify": "node scripts/verify-office.mjs && node scripts/verify-live.mjs && node scripts/verify-choreography.mjs"
+    "verify": "node scripts/verify-office.mjs && node scripts/verify-live.mjs && node scripts/verify-screens.mjs && node scripts/verify-choreography.mjs"
   }
 }

@@ -1,10 +1,12 @@
-// Things that change with the work: folders and paper on desks, monitors, the bell, the red
-// light, the camera flash, the lounge TV, the whiteboard and the dimmed lights.
+// Things that change with the work: folders and paper on desks, the bell, the red light, the
+// camera flash, new pictures on the lounge TV, the whiteboard and the dimmed lights.
+// What the other screens say is in screens.js.
 // Everything is made once at start-up; later calls only move, show or repaint it.
 import * as THREE from 'three';
 import { part } from './people-geometry.js';
-import { paintIdleScreen, glowTexture, JP_FONT } from './textures.js';
-import { PALETTE } from './config.js';
+import { glowTexture, JP_FONT } from './textures.js';
+import { STORY_COLORS } from './screen-content.js';
+import { wrap } from './screens.js';
 
 const MAX_SHEETS = 6;
 const SHEET = [0.24, 0.012, 0.32];
@@ -13,10 +15,8 @@ const DROP_SECONDS = 0.5;
 const INBOX_SECONDS = 6;
 const DIMMED = 0.7;
 const TV_SECONDS = 5; // at least this long for each new picture
-const NOTE_COLORS = { backlog: '#c3ccd9', 'in progress': '#63c8ff', review: '#ffc665', done: '#6fe3a4', blocked: '#ff7a86' };
+const TV_LAST_SECONDS = 15; // the last one stays longer, then the numbers return
 const OTHER_NOTE = '#d9c8ff';
-const MONITOR_IDLE = 1.5;
-const MONITOR_BUSY = 2.5;
 const NOWHERE = new THREE.Matrix4().makeScale(0, 0, 0);
 
 const _m = new THREE.Matrix4();
@@ -26,25 +26,6 @@ const _s = new THREE.Vector3();
 const _c = new THREE.Color();
 const UP = new THREE.Vector3(0, 1, 0);
 const ease = (t) => { const k = Math.min(1, Math.max(0, t)); return k * k * (3 - 2 * k); };
-
-/** Breaks text into at most `lines` lines that fit `width`. */
-function wrap(ctx, text, width, lines) {
-  const out = [];
-  let line = '';
-  for (const word of text.split(/\s+/)) {
-    const longer = line ? `${line} ${word}` : word;
-    if (!line || ctx.measureText(longer).width <= width) { line = longer; continue; }
-    out.push(line);
-    line = word;
-  }
-  out.push(line);
-  if (out.length > lines) { out.length = lines; out[lines - 1] += '…'; }
-  return out.map((item) => {
-    let text = item;
-    while (ctx.measureText(text).width > width && text.length > 2) text = `${text.slice(0, -2)}…`;
-    return text;
-  });
-}
 
 export function createProps(office, agentList) {
   const { scene, renderer } = office;
@@ -145,9 +126,7 @@ export function createProps(office, agentList) {
   const tvBlank = document.createElement('canvas');
   Object.assign(tvBlank, { width: tv.canvas.width, height: tv.canvas.height });
   tvBlank.getContext('2d').drawImage(tv.canvas, 0, 0);
-  const tvBrightness = tv.mesh.material.color.r;
-  let tvShows = null; // address of the picture on the TV
-  let tvTurn = 0;
+  const tvBrightness = 1.2;
   const tvQueue = [];
 
   const loadPicture = (url) => new Promise((resolve) => {
@@ -180,26 +159,27 @@ export function createProps(office, agentList) {
     tv.mesh.material.color.setScalar(offset > 0 ? tvBrightness : 1); // true colours once it stands still
     tv.update();
   };
-  const showPicture = async (url, file, time, slide) => {
-    const turn = ++tvTurn;
-    tvShows = url;
+  const showPicture = async (url, file, time) => {
     const image = await loadPicture(url);
-    if (turn !== tvTurn) return false;
-    if (!image) { tvShows = null; return false; }
-    if (!slide || calm.matches) paintTv(image, file, time, 0);
+    if (!image) return false;
+    tvBlank.getContext('2d').drawImage(tv.canvas, 0, 0); // slides over what is there
+    if (calm.matches) paintTv(image, file, time, 0);
     else animate('tv', 0.9, (t) => paintTv(image, file, time, 1 - ease(t)));
     return true;
   };
-  let tvBusy = false;
+  const screen = { busy: false, onFree: () => {} };
   const playTv = async () => {
-    if (tvBusy) return;
-    tvBusy = true;
+    if (screen.busy) return;
+    screen.busy = true;
     while (tvQueue.length) {
       const item = tvQueue.shift();
-      await showPicture(item.url, item.filePath, item.time, true);
-      if (tvQueue.length) await new Promise((resolve) => { setTimeout(resolve, TV_SECONDS * 1000); });
+      if (!(await showPicture(item.url, item.filePath, item.time))) continue;
+      const until = Date.now() + TV_LAST_SECONDS * 1000;
+      const enough = () => Date.now() >= until || (tvQueue.length && Date.now() >= until - (TV_LAST_SECONDS - TV_SECONDS) * 1000);
+      while (!enough()) await new Promise((resolve) => { setTimeout(resolve, 250); });
     }
-    tvBusy = false;
+    screen.busy = false;
+    screen.onFree();
   };
 
   // ---- Whiteboard ----------------------------------------------------------------------------
@@ -208,7 +188,10 @@ export function createProps(office, agentList) {
   Object.assign(boardBlank, { width: board.canvas.width, height: board.canvas.height });
   boardBlank.getContext('2d').drawImage(board.canvas, 0, 0);
   let boardKey = '';
-  const paintBoard = ({ mission, stories }) => {
+  const paintBoard = ({ mission, stories: all }) => {
+    const order = ['in progress', 'review', 'blocked', 'backlog', null, 'done']; // the work in hand first, then its stage
+    const rank = (story) => (order.includes(story.status) ? order.indexOf(story.status) : 2) + (mission?.stage && story.stage === mission.stage ? 0 : 10);
+    const stories = [...all].sort((a, b) => rank(a) - rank(b));
     const key = JSON.stringify([mission?.sprint, stories]);
     if (key === boardKey) return;
     boardKey = key;
@@ -226,7 +209,7 @@ export function createProps(office, agentList) {
       return;
     }
     const counts = new Map();
-    for (const story of stories) counts.set(story.status ?? 'no status', (counts.get(story.status ?? 'no status') ?? 0) + 1);
+    for (const story of stories) counts.set(story.status ?? 'unclassified', (counts.get(story.status ?? 'unclassified') ?? 0) + 1);
     ctx.font = `600 18px ${JP_FONT}`;
     let x = width - 24;
     for (const [status, count] of [...counts].reverse()) { // the legend, so colour is not the only sign
@@ -234,7 +217,7 @@ export function createProps(office, agentList) {
       x -= ctx.measureText(label).width;
       ctx.fillStyle = '#17202f';
       ctx.fillText(label, x, 32);
-      ctx.fillStyle = NOTE_COLORS[status] ?? OTHER_NOTE;
+      ctx.fillStyle = STORY_COLORS[status] ?? OTHER_NOTE;
       ctx.fillRect(x - 24, 23, 18, 18);
       x -= 44;
     }
@@ -251,14 +234,14 @@ export function createProps(office, agentList) {
       const [left, top] = cell(i);
       ctx.fillStyle = '#0003';
       ctx.fillRect(left + 3, top + 4, w, h);
-      ctx.fillStyle = NOTE_COLORS[story.status] ?? OTHER_NOTE;
+      ctx.fillStyle = STORY_COLORS[story.status] ?? OTHER_NOTE;
       ctx.fillRect(left, top, w, h);
       ctx.fillStyle = '#10182a';
       ctx.font = `700 ${size}px ${JP_FONT}`;
       const lines = Math.floor((h - 34) / (size + 4));
       wrap(ctx, story.name, w - 18, lines).forEach((line, n) => ctx.fillText(line, left + 9, top + 18 + n * (size + 4)));
       ctx.font = `600 ${size - 4}px ${JP_FONT}`;
-      ctx.fillText(wrap(ctx, `${story.status ?? '—'}${story.owner ? ` · ${story.owner}` : ''}`, w - 18, 1)[0], left + 9, top + h - 14);
+      ctx.fillText(wrap(ctx, `${story.status ?? 'unclassified'}${story.owner ? ` · ${story.owner}` : ''}`, w - 18, 1)[0], left + 9, top + h - 14);
     });
     if (shown.length < stories.length) {
       const [left, top] = cell(room - 1);
@@ -267,46 +250,6 @@ export function createProps(office, agentList) {
       ctx.fillText(`+${stories.length - shown.length} more`, left + 9, top + h / 2);
     }
     board.update();
-  };
-
-  // ---- Monitors ------------------------------------------------------------------------------
-  const monitorKey = desks.map(() => '');
-  const names = new Map(agentList.map((agent) => [agent.id, agent.displayName]));
-  const accents = new Map(office.departments.map((d) => [d.id, d.color]));
-  const idleScreens = new Map();
-  for (const desk of desks) {
-    for (const screen of desk.monitors) {
-      const copy = document.createElement('canvas');
-      Object.assign(copy, { width: screen.canvas.width, height: screen.canvas.height });
-      copy.getContext('2d').drawImage(screen.canvas, 0, 0);
-      idleScreens.set(screen, copy);
-    }
-  }
-  const paintMonitor = (desk, entry, name) => {
-    desk.monitors.forEach((screen, i) => {
-      const { ctx, canvas: { width, height } } = screen;
-      screen.mesh.material.color.setScalar(entry ? MONITOR_BUSY : MONITOR_IDLE);
-      if (!entry || i > 0) {
-        ctx.drawImage(idleScreens.get(screen), 0, 0);
-        screen.update();
-        return;
-      }
-      paintIdleScreen(ctx, accents.get(desk.department) ?? PALETTE.gold, '');
-      ctx.fillStyle = '#0a1120';
-      ctx.fillRect(0, 0, width, height * 0.94);
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#35E08B';
-      ctx.font = `700 15px ${JP_FONT}`;
-      ctx.fillText(name, 12, 17);
-      ctx.fillStyle = '#cfe0f2';
-      ctx.font = `600 13px ${JP_FONT}`;
-      wrap(ctx, entry.message ?? '—', width - 24, 2).forEach((line, n) => ctx.fillText(line, 12, 42 + n * 17));
-      ctx.fillStyle = '#8fa6c0';
-      ctx.fillText(wrap(ctx, `File: ${entry.currentFile?.split('/').pop() ?? '—'}`, width - 24, 1)[0], 12, height - 42);
-      ctx.fillText(`Tool: ${entry.lastTool ?? '—'}  (${entry.toolCount} finished)`, 12, height - 23);
-      screen.update();
-    });
   };
 
   const exposure = renderer.toneMappingExposure;
@@ -362,14 +305,6 @@ export function createProps(office, agentList) {
       }
       return true;
     },
-    monitor(id, entry) {
-      const i = index.get(id);
-      const busy = entry?.state === 'working' && !entry.team ? entry : null;
-      const key = busy ? JSON.stringify([busy.message, busy.currentFile, busy.lastTool, busy.toolCount]) : '';
-      if (key === monitorKey[i]) return;
-      monitorKey[i] = key;
-      paintMonitor(desks[i], busy, names.get(id));
-    },
     bell(on) {
       if (ringing === on) return;
       ringing = on;
@@ -384,15 +319,8 @@ export function createProps(office, agentList) {
       if (tvQueue.length > 5) tvQueue.shift();
       playTv();
     },
-    /** The whiteboard, and after opening or a break the newest picture as it stands, without flash or slide. */
-    board(data, live) {
-      paintBoard(data);
-      const newest = data.evidence[0];
-      if (!newest) {
-        if (tvShows && !tvQueue.length && !tvBusy) { tvShows = null; tvTurn += 1; tv.ctx.drawImage(tvBlank, 0, 0); tv.mesh.material.color.setScalar(tvBrightness); tv.update(); }
-        return;
-      }
-      if (!live && !tvBusy && tvShows?.split('?')[0] !== newest.url) showPicture(newest.url, newest.file, newest.time, false);
-    },
+    /** The lounge TV, for screens.js: `busy` while a new picture is on, then `onFree()` is called. */
+    tv: screen,
+    board: paintBoard,
   };
 }

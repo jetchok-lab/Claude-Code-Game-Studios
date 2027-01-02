@@ -11,17 +11,43 @@
     font: 500 13px/1.3 system-ui, "Hiragino Sans", "Yu Gothic", "Noto Sans JP", sans-serif; }
   #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; opacity: 0; transition: opacity .6s; }
   .ready #scene { opacity: 1; }
-  header { position: fixed; z-index: 2; top: 18px; left: 20px; padding: 8px 12px; border-radius: 6px; background: #080B14D9; pointer-events: none; }
-  h1 { margin: 0; font-size: 17px; font-weight: 700; }
-  header p { margin: 3px 0 0; color: #9DABC0; }
-  #live { position: fixed; z-index: 2; left: 20px; bottom: 70px; width: 236px; padding: 9px 12px; border-radius: 6px; background: #080B14D9; pointer-events: none; font-variant-numeric: tabular-nums; }
+  header, #live, #log, #map { background: #100E12E0; border-top: 2px solid #FFB34766; }
+  header { position: fixed; z-index: 2; top: 18px; left: 20px; width: 272px; padding: 8px 12px 9px; border-radius: 6px; pointer-events: none; font-variant-numeric: tabular-nums; }
+  h1 { margin: 0; font-size: 19px; font-weight: 750; color: #FFE2B8; overflow-wrap: anywhere; }
+  header p { margin: 3px 0 0; color: #B9B2AC; font-size: 12px; }
+  header .studio { margin: 0; }
+  #live { position: fixed; z-index: 2; left: 20px; bottom: 70px; width: 272px; padding: 9px 12px; border-radius: 6px; pointer-events: none; font-variant-numeric: tabular-nums; }
   #live p { margin: 3px 0 0; color: #9DABC0; font-size: 12px; overflow-wrap: anywhere; }
   #live dl { display: grid; gap: 2px; margin: 6px 0 0; font-size: 12px; }
   #live dl div { display: flex; justify-content: space-between; gap: 6px; }
   #live dt { color: #9DABC0; } #live dd { margin: 0; font-weight: 600; white-space: nowrap; }
-  #mode { display: flex; align-items: center; gap: 8px; margin: 7px 0 0; font-size: 14px; color: #DCE8F5; }
+  header #mode { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 7px 0 6px; font-size: 14px; color: #F2EDE6; }
+  #mode time { font-weight: 650; }
+  .chip { display: inline-flex; align-items: center; gap: 7px; padding: 3px 11px 3px 9px; border-radius: 99px; border: 1px solid var(--status); background: color-mix(in srgb, var(--status) 16%, transparent); font-weight: 650; }
+  .chip .moon { font-size: 13px; line-height: 1; color: #D6DCE6; }
+  .chip[data-mode="working"] .dot { animation: pulse 2s ease-in-out infinite; }
+  .chip[data-mode="needs-you"] { animation: flash 1s steps(2, jump-none) infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  @keyframes flash { 50% { background: var(--status); color: #1A1206; } }
+  #updated[data-old] { color: #FFB347; font-weight: 600; }
 
-  #log { position: fixed; z-index: 2; top: 18px; right: 20px; bottom: 70px; width: 272px; display: flex; flex-direction: column; border-radius: 6px; background: #080B14D9; font-size: 12px; }
+  #needs { position: fixed; z-index: 3; top: 18px; left: 50%; width: min(400px, calc(100vw - 640px)); min-width: 300px; transform: translateX(-50%); padding: 10px 14px 11px; border-radius: 8px; background: #1F160AF5; border: 2px solid #FFB347; box-shadow: 0 6px 24px #0009; }
+  #needs[hidden] { display: none; }
+  #needs h2 { margin: 0; font-size: 15px; color: #FFCF8A; }
+  #needs ul { display: grid; gap: 9px; max-height: 40vh; overflow-y: auto; margin: 7px 0 9px; padding: 0; list-style: none; }
+  #needs li { border-left: 3px solid #FFB347; padding-left: 9px; overflow-wrap: anywhere; } #needs li[data-kind="error"] { border-color: #FF4D5E; }
+  #needs li p { margin: 2px 0 0; font-size: 14px; } #needs li .who { display: block; font-size: 13px; color: #FFE2B8; font-weight: 650; }
+  #needs button.who { padding: 0; border: 0; background: none; font: inherit; font-weight: 650; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; text-align: left; }
+  #needs li .from { color: #B9B2AC; font-size: 12px; }
+  #needs .how { margin: 0; font-weight: 700; }
+
+  #map { position: fixed; z-index: 2; right: 20px; bottom: 70px; width: 272px; padding: 10px 12px; border-radius: 6px; font-size: 12px; }
+  #map canvas { display: block; width: 248px; height: 165px; border-radius: 4px; cursor: pointer; }
+  #map canvas:focus-visible, #needs button:focus-visible { outline: 2px solid #00E5FF; outline-offset: 2px; }
+  #map ul { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 9px 0 0; padding: 0; list-style: none; color: #B9B2AC; }
+  #map li { display: flex; align-items: center; gap: 6px; }
+
+  #log { position: fixed; z-index: 2; top: 18px; right: 20px; bottom: 312px; width: 272px; display: flex; flex-direction: column; border-radius: 6px; font-size: 12px; }
   #log .head { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px 6px 12px; }
   #log h2, #card h2 { margin: 0; font-size: 14px; }
   #log .head button { padding: 4px 10px; border: 1px solid #414957; border-radius: 6px; background: #151923; color: inherit; font: inherit; cursor: pointer; }
@@ -32,7 +58,7 @@
   #log .attributed .row { font-style: italic; }
   #log button.row { cursor: pointer; } #log button.row:hover { background: #202635; }
   #log .dot { margin-top: 4px; } #log time { color: #9DABC0; } #log .empty { padding: 4px 8px; color: #9DABC0; }
-  #card { position: fixed; z-index: 2; left: 20px; top: 112px; width: 272px; padding: 11px 13px; border-radius: 6px; background: #0D1320F2; border: 1px solid #414957; font-size: 12px; }
+  #card { position: fixed; z-index: 2; left: 20px; top: var(--under-header, 172px); width: 272px; padding: 11px 13px; border-radius: 6px; background: #0D1320F2; border: 1px solid #414957; font-size: 12px; }
   #card[hidden] { display: none; }
   #card h2 { padding-right: 26px; }
   #card .role { margin: 3px 0 8px; color: #9DABC0; }
@@ -43,8 +69,8 @@
   #card .close { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; border: 0; border-radius: 4px; background: none; color: inherit; font-size: 18px; line-height: 1; cursor: pointer; }
   #card .close:hover { background: #202635; }
   #log button:focus-visible, #card button:focus-visible { outline: 2px solid #00E5FF; outline-offset: -1px; }
-  @media (max-width: 860px) { #log { display: none; } }
-  @media (max-height: 700px) { #card { top: 20px; z-index: 3; } }
+  @media (max-width: 860px) { #log, #map { display: none; } }
+  @media (max-height: 760px) { #card { top: 20px; z-index: 3; } #map ul { display: none; } #log { bottom: 262px; } }
   #views { position: fixed; z-index: 2; left: 20px; bottom: 18px; display: flex; flex-wrap: wrap; gap: 6px; right: 20px; pointer-events: none; }
   #views button { pointer-events: auto; }
   #views button { display: flex; align-items: center; gap: 7px; padding: 6px 11px 6px 6px; border: 1px solid #414957;
@@ -108,7 +134,7 @@
   #test-panel button { padding: 7px 6px; border: 1px solid #414957; border-radius: 6px; background: #202635; color: inherit; font: inherit; cursor: pointer; }
   #test-panel button:hover { background: #2B3347; }
   #test-panel button:focus-visible { outline: 2px solid #00E5FF; outline-offset: 2px; }
-  @media (prefers-reduced-motion: reduce) { .symbol i, .tool.on { animation: none; } .sleep i:first-child { opacity: 1; } .cheer i { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .chip, .chip .dot { animation: none !important; } .symbol i, .tool.on { animation: none; } .sleep i:first-child { opacity: 1; } .cheer i { opacity: 0; } }
 </style>
 <script type="importmap">
 {
@@ -122,10 +148,13 @@
 <body>
 <canvas id="scene" aria-label="3D view of the studio office. Drag to orbit, scroll to zoom, right-drag to pan."></canvas>
 <header>
-  <h1>Studio Office</h1>
-  <p>Drag to orbit, scroll to zoom, click a person</p>
+  <p class="studio">Studio Office</p>
+  <h1 id="project">—</h1>
   <p id="mode"></p>
+  <p id="tiers"></p>
+  <p id="updated"></p>
 </header>
+<section id="needs" role="alert" hidden></section>
 <nav id="views" aria-label="Camera views"></nav>
 <div id="status" role="status">Opening the office…</div>
 <script>

@@ -2,15 +2,18 @@
 import * as THREE from 'three';
 import * as agents from '../agents.js';
 import { CAMERA } from './config.js';
-import { NONE, duration } from './live.js';
+import { duration } from './live.js';
+import { NONE } from './screen-content.js';
 
 const TIERS = { 1: 'Director', 2: 'Department lead', 3: 'Specialist', engine: 'Engine specialist' };
 const REACH = 0.42; // how far from the body's middle line a click still counts, in world units
 const CLICK_PIXELS = 5;
 const OUTLINE = 0.022;
 const MAIN = 'You + Claude';
+const WALL_SCREENS = ['lounge-tv', 'war-whiteboard', 'war-display-1', 'war-display-2', 'corridor-monitor']; // click to read
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
+const _turn = new THREE.Quaternion();
 
 const make = (tag, className = '', text = '') => Object.assign(document.createElement(tag), { className, textContent: text });
 
@@ -127,7 +130,7 @@ export function createPanels(office, calm) {
     }
   }
   function shut({ back = true } = {}) {
-    if (!chosen) return;
+    if (!chosen) { if (back && rig.close) rig.leave(seconds()); return; }
     chosen = null;
     labels.chosen = null;
     card.hidden = true;
@@ -161,6 +164,22 @@ export function createPanels(office, calm) {
     }
     return best;
   }
+  const walls = WALL_SCREENS.map((name) => office.surfaces.get(name).mesh);
+  const ray = new THREE.Raycaster();
+  const spot = new THREE.Vector2();
+  /** The wall screen under the pointer. Furniture in front of it does not matter. */
+  function screenAt(x, y) {
+    const rect = canvas.getBoundingClientRect();
+    ray.setFromCamera(spot.set(x / rect.width * 2 - 1, 1 - y / rect.height * 2), office.camera);
+    return ray.intersectObjects(walls, false)[0]?.object ?? null;
+  }
+  function read(mesh) {
+    if (chosen) shut({ back: false });
+    mesh.matrixWorld.decompose(_a, _turn, _b);
+    const [width, height] = [_b.x, _b.y];
+    _b.set(0, 0, 1).applyQuaternion(_turn);
+    rig.face(_a, Math.atan2(_b.x, _b.z), [width, height], seconds());
+  }
   canvas.addEventListener('pointermove', (event) => Object.assign(pointer, { x: event.clientX, y: event.clientY, inside: event.pointerType !== 'touch' }));
   canvas.addEventListener('pointerleave', () => { pointer.inside = false; });
   canvas.addEventListener('pointerdown', (event) => { pointer.down = event.button === 0 ? { x: event.clientX, y: event.clientY } : null; });
@@ -169,18 +188,24 @@ export function createPanels(office, calm) {
     pointer.down = null;
     if (!down || Math.hypot(event.clientX - down.x, event.clientY - down.y) > CLICK_PIXELS) return;
     const actor = personAt(event.clientX, event.clientY);
-    if (actor) open(actor.id);
+    if (actor) return open(actor.id);
+    const wall = screenAt(event.clientX, event.clientY);
+    if (wall && !rig.close) read(wall);
+    else if (!wall && rig.close && !chosen) shut();
   });
   let hovered = null;
+  let onWall = false;
   office.tickers.add(() => {
     const actor = pointer.inside && !pointer.down && !rig.moving ? personAt(pointer.x, pointer.y) : null;
     outline.show(actor);
     labels.root.hidden = rig.close; // names would cover the monitor
+    const wall = !actor && !rig.close && pointer.inside && !pointer.down && !rig.moving && screenAt(pointer.x, pointer.y) !== null;
+    if (wall !== onWall) { onWall = wall; canvas.style.cursor = wall ? 'zoom-in' : ''; }
     if (actor === hovered) return;
     hovered = actor;
     labels.hovered = actor?.id ?? null;
     labels.sinceLayout = Infinity;
-    canvas.style.cursor = actor ? 'pointer' : '';
+    canvas.style.cursor = actor ? 'pointer' : onWall ? 'zoom-in' : '';
   });
 
   // ---- Event log -----------------------------------------------------------------------------
@@ -223,6 +248,8 @@ export function createPanels(office, calm) {
 
   return {
     open,
+    read: (name) => read(office.surfaces.get(name).mesh),
+    nameOf,
     width: () => (log.offsetWidth ? window.innerWidth - log.offsetLeft : 0),
     shut,
     show(next) {
