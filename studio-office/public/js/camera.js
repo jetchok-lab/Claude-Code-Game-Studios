@@ -25,10 +25,12 @@ export function createCameraRig(canvas) {
   let frustum = { width: 1, height: 1 };
   let tween = null;
   let current = PRESETS[0];
+  let before = null; // the view to return to after looking over a shoulder
+  let tracked = null; // () => point to keep in the middle, or null
 
-  const place = (target, polar, azimuth, zoom) => {
+  const place = (target, polar, azimuth, zoom, distance = CAMERA.distance) => {
     controls.target.copy(target);
-    camera.position.setFromSpherical(spherical.set(CAMERA.distance, polar, azimuth)).add(target);
+    camera.position.setFromSpherical(spherical.set(distance, polar, azimuth)).add(target);
     camera.zoom = zoom;
     camera.updateProjectionMatrix();
     camera.lookAt(target);
@@ -40,36 +42,76 @@ export function createCameraRig(canvas) {
     const preset = PRESETS.find((p) => p.id === id);
     if (!preset) return false;
     current = preset;
+    release();
     return fly(new THREE.Vector3(...preset.target), preset.size, seconds);
   }
 
   /** Flies to any point and fits [width, height] world units around it. */
   function focusOn(point, size, seconds = CAMERA.transitionSeconds) {
     current = null;
+    release();
     return fly(point.clone(), size, seconds);
   }
 
-  function fly(target, size, seconds) {
-    const to = { target, ...home, zoom: zoomFor(size) };
+  const now = () => (tween ? { ...tween.to } : { target: controls.target.clone(), polar: controls.getPolarAngle(), azimuth: controls.getAzimuthalAngle(), zoom: camera.zoom, distance: CAMERA.distance });
+  function release() { before = null; tracked = null; }
+
+  /**
+   * Looks at `point` from behind somebody who faces `yaw`, close enough to read a monitor.
+   * Dragging is off until leave() or another view, because the normal limits do not fit here.
+   */
+  function overShoulder(point, yaw, seconds = CAMERA.transitionSeconds) {
+    tracked = null;
+    before ??= now();
+    const azimuth = Math.atan2(Math.sin(yaw + 0.3), Math.cos(yaw + 0.3));
+    const zoom = Math.min(frustum.width / 4.4, frustum.height / 2.9);
+    return fly(point.clone(), null, seconds, { target: point.clone(), polar: 58 * RAD, azimuth, zoom, distance: 5 });
+  }
+
+  /** Back to the view from before overShoulder(). */
+  function leave(seconds = CAMERA.transitionSeconds) {
+    tracked = null;
+    if (!before) return;
+    const to = before;
+    before = null;
+    fly(to.target, null, seconds, to);
+  }
+
+  /** Keeps a moving point in the picture until track(null), a drag or another view. */
+  function track(getPoint, size = [15, 10], seconds = CAMERA.transitionSeconds) {
+    if (!getPoint) { tracked = null; return; }
+    focusOn(getPoint(), size, seconds);
+    tracked = getPoint;
+  }
+
+  function fly(target, size, seconds, view = null) {
+    const to = view ?? { target, ...home, zoom: zoomFor(size), distance: CAMERA.distance };
     if (seconds <= 0) {
       tween = null;
-      controls.enabled = true;
-      place(to.target, to.polar, to.azimuth, to.zoom);
-      controls.update();
+      controls.enabled = !before;
+      place(to.target, to.polar, to.azimuth, to.zoom, to.distance);
+      if (!before) controls.update();
       return true;
     }
     tween = {
-      from: { target: controls.target.clone(), polar: controls.getPolarAngle(), azimuth: controls.getAzimuthalAngle(), zoom: camera.zoom },
+      from: { target: controls.target.clone(), polar: controls.getPolarAngle(), azimuth: controls.getAzimuthalAngle(), zoom: camera.zoom, distance: camera.position.distanceTo(controls.target) },
       to, seconds, elapsed: 0,
     };
     controls.enabled = false;
     return true;
   }
 
-  const cancel = () => {
-    if (!tween) return;
+  const finish = () => {
     tween = null;
-    controls.enabled = true;
+    controls.enabled = !before;
+  };
+  const cancel = () => {
+    if (before) return; // looking over a shoulder; Esc or the card closes it
+    tracked = null;
+    if (!tween) return;
+    // Stopped half-way out of a close view: go to the normal distance at once.
+    if (Math.abs(camera.position.distanceTo(controls.target) - CAMERA.distance) > 1) place(tween.to.target, tween.to.polar, tween.to.azimuth, tween.to.zoom);
+    finish();
   };
   // Capture phase: the user's own input takes over before OrbitControls sees it.
   canvas.addEventListener('pointerdown', cancel, { capture: true });
@@ -82,14 +124,22 @@ export function createCameraRig(canvas) {
       const t = Math.min(1, tween.elapsed / tween.seconds);
       const k = ease(t);
       const { from, to } = tween;
+      if (tracked) to.target.copy(tracked());
       place(
         point.lerpVectors(from.target, to.target, k),
         THREE.MathUtils.lerp(from.polar, to.polar, k),
         THREE.MathUtils.lerp(from.azimuth, to.azimuth, k),
         from.zoom * (to.zoom / from.zoom) ** k,
+        from.distance * (to.distance / from.distance) ** k,
       );
-      if (t === 1) cancel();
+      if (t === 1) finish();
       return;
+    }
+    if (before) return;
+    if (tracked) {
+      point.copy(tracked()).sub(controls.target).multiplyScalar(1 - Math.exp(-delta * 4));
+      controls.target.add(point);
+      camera.position.add(point);
     }
     controls.update();
     // Keep the point being looked at inside the room.
@@ -103,8 +153,10 @@ export function createCameraRig(canvas) {
     camera.position.add(target).sub(point);
   }
 
-  function resize(width, height) {
-    const aspect = width / height;
+  /** `covered` is the width in pixels on the right that a panel hides; the view is centred in the rest. */
+  function resize(width, height, covered = 0) {
+    const free = width - covered;
+    const aspect = free / height;
     const view = Math.max(CAMERA.viewHeight, CAMERA.viewWidth / aspect);
     const wasAtPreset = current && !tween && Math.abs(camera.zoom - zoomFor(current.size)) < 1e-3;
     frustum = { width: view * aspect, height: view };
@@ -112,9 +164,10 @@ export function createCameraRig(canvas) {
     camera.right = frustum.width / 2;
     camera.top = frustum.height / 2;
     camera.bottom = -frustum.height / 2;
+    camera.setViewOffset(free, height, 0, 0, width, height);
     if (wasAtPreset) camera.zoom = zoomFor(current.size);
     camera.updateProjectionMatrix();
   }
 
-  return { camera, controls, goTo, focusOn, update, resize, get moving() { return tween !== null; } };
+  return { camera, controls, goTo, focusOn, overShoulder, leave, track, update, resize, get close() { return before !== null; }, get moving() { return tween !== null; } };
 }

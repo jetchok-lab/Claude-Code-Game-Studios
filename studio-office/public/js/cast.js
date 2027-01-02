@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { floorHeight } from './config.js';
 import { dressStudio, randomFrom, seedFrom } from './appearance.js';
 import { People } from './people.js';
-import { CHEER_SECONDS, GESTURES, P, POSES, POSE_SIZE, ease, holdFolder, talk } from './poses.js';
+import { ACTS, CHEER_SECONDS, GESTURES, P, POSES, POSE_SIZE, ease, holdFolder, talk } from './poses.js';
 import { NavMap, standingSpots } from './navigation.js';
 
 const WALK_SPEED = 1.9; // units a second
@@ -12,6 +12,11 @@ const STRIDE = 1.45; // units covered by one left-right cycle
 const CHAIR_OUT = 0.5; // how far a chair rolls back to let someone up
 const CHAIR_SPEED = 1.3;
 const PERSONAL_SPACE = 0.75;
+const MEET = 0.62; // somebody this close ahead is in the way
+const PATIENCE = 4; // seconds to wait for somebody before squeezing past
+const LOOK_AGAIN = 0.8; // seconds between two searches for a way around
+const MEETING_TABLE = { x: 22.7, z: -14.4 };
+const NO_SIZE = new THREE.Vector3(0, 0, 0);
 const TURN = Math.PI * 2;
 
 /** Where the selected engine's specialists stand, facing the lit rack or each other. */
@@ -24,11 +29,13 @@ const yawTowards = (dx, dz) => Math.atan2(-dx, -dz);
 const wrap = (a) => ((a + Math.PI) % TURN + TURN) % TURN - Math.PI;
 const approach = (value, goal, step) => (value < goal ? Math.min(goal, value + step) : Math.max(goal, value - step));
 const _m = new THREE.Matrix4();
+const _v = new THREE.Vector3();
 
 class Actor {
   constructor(cast, agent, desk, member) {
     Object.assign(this, { cast, agent, desk, member, id: agent.id, design: member.design });
     this.random = randomFrom(seedFrom(`${agent.id}:habits`));
+    this.station = desk; // whose chair is used: the own desk, or a War Room seat
     this.place = 'seat'; // 'seat', 'front' (between chair and desk) or 'floor'
     this.slide = 0; // chair offset: + rolled back, - pulled in
     this.slideGoal = 0;
@@ -43,6 +50,11 @@ class Actor {
     this.rest = 'sit'; // pose to settle into when a script ends
     this.gesture = null;
     this.nextGesture = 2 + this.random() * 16;
+    this.walking = false;
+    this.held = false; // waiting for somebody to pass
+    this.meetingSeat = null;
+    this.act = null;
+    this.hidden = false; // not drawn, because it is outside the picture
     this.carryColor = null;
     this.carryAmount = 0;
     this.talkUntil = 0;
@@ -52,7 +64,7 @@ class Actor {
     this.context = {
       time: phase * 50, poseTime: 0, phase, variety: this.random(), height: this.design.height,
       standing: ['relaxed', 'folded', 'hip'][Math.floor(this.random() * 3)],
-      monitors: desk.monitors.length, seated: true, stride: 0, pace: 0, carry: false, keyZ: 0, mugZ: 0,
+      monitors: desk.monitors.length, seated: true, stride: 0, pace: 0, carry: false, keyZ: 0, mugZ: 0, side: 1,
     };
     this.setPose('sit', 0);
   }
@@ -69,6 +81,9 @@ class Actor {
   /** Starts a new script; an open walk promise learns that it was interrupted. */
   run(script, rest) {
     this.endTrip(false);
+    this.endAct(false);
+    this.walking = this.held = false;
+    this.context.pace = 0;
     this.rest = rest ?? this.rest;
     this.script = script;
   }
@@ -78,8 +93,14 @@ class Actor {
     trip?.resolve({ arrived, agentId: this.id, deskId: trip.deskId });
   }
 
+  endAct(finished) {
+    const { act } = this;
+    this.act = null;
+    act?.resolve({ finished });
+  }
+
   get seatPoint() {
-    const { seat, facing } = this.desk;
+    const { seat, facing } = this.station;
     return { x: seat.x - facing.x * this.slide, z: seat.z - facing.z * this.slide };
   }
 
@@ -112,34 +133,62 @@ class Actor {
       while (this.slide < CHAIR_OUT - 0.001) yield;
       this.place = 'front';
       this.setPose('stand', 0.7);
-      yield* this.shuffle(this.desk.seat.x, this.desk.seat.z, 0.7);
+      yield* this.shuffle(this.station.seat.x, this.station.seat.z, 0.7);
     } else if (this.place === 'front') {
       this.setPose('stand');
-      yield* this.shuffle(this.desk.seat.x, this.desk.seat.z, 0.3);
+      yield* this.shuffle(this.station.seat.x, this.station.seat.z, 0.3);
     }
   }
 
   * leaveDesk(goal) {
     yield* this.rise();
     if (this.place !== 'front') return;
-    const spots = standingSpots(this.cast.nav, this.desk).slice(0, 4);
+    const spots = standingSpots(this.cast.nav, this.station).slice(0, 4);
     const out = spots.sort((a, b) => Math.hypot(a.x - goal.x, a.z - goal.z) - Math.hypot(b.x - goal.x, b.z - goal.z))[0]
       ?? this.cast.nav.nearestOpen(this.x, this.z);
     if (out) yield* this.follow([out]);
     this.place = 'floor';
+    this.meetingSeat = null;
     this.slideGoal = 0;
   }
 
-  /** Walks along points at an even pace, turning smoothly into each corner. */
-  * follow(points) {
-    const { context } = this;
+  /**
+   * Walks along points at an even pace, turning smoothly into each corner. With a `goal`
+   * it makes way for others: one of two people who meet waits, the other walks around.
+   */
+  * follow(points, goal = null) {
+    const { context, cast } = this;
     this.setPose('walk', 0.3);
-    let left = 0;
-    let last = this;
-    for (const point of points) { left += Math.hypot(point.x - last.x, point.z - last.z); last = point; }
-    for (const point of points) {
+    this.walking = true;
+    const length = (list) => list.reduce((sum, p, i) => { const last = i ? list[i - 1] : this; return sum + Math.hypot(p.x - last.x, p.z - last.z); }, 0);
+    let left = length(points);
+    let waited = 0;
+    let looked = -Infinity;
+    let squeezeUntil = -Infinity;
+    for (let next = 0; next < points.length;) {
+      const point = points[next];
       for (;;) {
         const delta = yield;
+        const other = goal && cast.now > squeezeUntil ? cast.inTheWay(this, point) : null;
+        this.held = other !== null;
+        if (other) {
+          waited += delta;
+          context.pace = approach(context.pace, 0, delta * 6);
+          const theyGoFirst = other.walking && !other.held && other.index < this.index;
+          if (!theyGoFirst && cast.now - looked > LOOK_AGAIN) {
+            looked = cast.now;
+            const around = cast.nav.findPath(this, goal, cast.standingNear(this));
+            if (around && length(around) < left + 9) {
+              points = around;
+              left = length(points);
+              next = -1;
+              squeezeUntil = cast.now + 0.3; // time to turn away
+              break;
+            }
+          }
+          if (waited > PATIENCE) { waited = 0; squeezeUntil = cast.now + 1.6; } // nobody is stuck for ever
+          continue;
+        }
         const dx = point.x - this.x;
         const dz = point.z - this.z;
         const distance = Math.hypot(dx, dz);
@@ -155,8 +204,10 @@ class Actor {
         left -= step;
         context.stride = (context.stride + step / (STRIDE * (0.45 + 0.55 * context.pace))) % 1;
       }
+      next += 1;
     }
     context.pace = 0;
+    this.walking = this.held = false;
   }
 
   /** Plans from the current position, and again if furniture is in between. */
@@ -166,18 +217,26 @@ class Actor {
       console.warn(`${this.id}: no way to (${goal.x.toFixed(1)}, ${goal.z.toFixed(1)})`);
       return false;
     }
-    yield* this.follow(path);
+    yield* this.follow(path, goal);
     return true;
   }
 
-  * takeSeat() {
+  * takeSeat(desk = this.desk) {
+    if (this.place !== 'floor' && this.station !== desk) yield* this.leaveDesk(desk.seat);
     if (this.place === 'seat') return;
-    const { desk, cast } = this;
+    const { cast } = this;
     if (this.place === 'floor') {
       const spots = standingSpots(cast.nav, desk).slice(0, 4);
       const near = spots.sort((a, b) => Math.hypot(a.x - this.x, a.z - this.z) - Math.hypot(b.x - this.x, b.z - this.z))[0]
         ?? cast.nav.nearestOpen(desk.seat.x, desk.seat.z);
-      if (!(yield* this.travel(near))) return;
+      if (!(yield* this.travel(near))) {
+        if (desk !== this.desk) return;
+        yield* this.wait(1); // no way home: say so and put them back, rather than leave them lost
+        console.warn(`${this.id} was put back at their desk, because no way leads there`);
+        return this.sitDown(desk);
+      }
+      while (Math.abs(this.slide) > 0.001) yield; // the other chair is still rolling back
+      this.station = desk;
       this.slideGoal = CHAIR_OUT;
       while (this.slide < CHAIR_OUT - 0.001) yield;
       this.place = 'front';
@@ -195,6 +254,26 @@ class Actor {
     while (Math.abs(this.slide) > 0.001) yield;
   }
 
+  /** In the chair at once, without walking. */
+  sitDown(desk) {
+    this.slide = this.slideGoal = 0;
+    this.cast.moveChair(this);
+    Object.assign(this, { station: desk, place: 'seat', x: desk.seat.x, z: desk.seat.z, yaw: desk.rotationY });
+    if (desk === this.desk) this.meetingSeat = null;
+    this.setPose('sit', 0);
+  }
+
+  /** Takes a War Room chair, or stands at the table when all are taken. */
+  * join(seat, spot) {
+    if (seat) yield* this.takeSeat(seat);
+    else {
+      if (this.place !== 'floor') yield* this.leaveDesk(spot);
+      if (yield* this.travel(spot)) yield* this.turnTo(spot.yaw);
+    }
+    this.rest = 'meeting';
+    this.endTrip(seat ? this.station === seat && this.place === 'seat' : Math.hypot(this.x - spot.x, this.z - spot.z) < 0.1);
+  }
+
   * visit(goal) {
     if (this.place !== 'floor') yield* this.leaveDesk(goal);
     const arrived = yield* this.travel(goal);
@@ -208,7 +287,7 @@ class Actor {
     yield* this.takeSeat();
     this.rest = 'sit';
     this.carryColor = null;
-    this.endTrip(this.place === 'seat');
+    this.endTrip(this.place === 'seat' && this.station === this.desk);
   }
 
   * thenRest(before, rest) {
@@ -216,19 +295,27 @@ class Actor {
     this.rest = rest;
   }
 
-  * celebrate() {
-    const wasSeated = this.place === 'seat';
+  * slumpFor(seconds) {
+    if (this.place === 'front') yield* this.takeSeat(this.station);
+    this.setPose('slump');
+    yield* this.wait(seconds);
+    this.rest = this.place === 'seat' ? 'sit' : 'stand';
+  }
+
+  /** With `stay` the person remains standing, ready to walk off. */
+  * celebrate(stay = false) {
+    const wasSeated = this.place === 'seat' && !stay;
     yield* this.rise();
     this.setPose('cheer', 0.15);
     yield* this.wait(CHEER_SECONDS);
     this.setPose('stand', 0.3);
     yield* this.wait(0.3);
-    if (wasSeated) yield* this.takeSeat();
+    if (wasSeated) yield* this.takeSeat(this.station);
     this.rest = wasSeated ? 'sit' : 'stand';
   }
 
   update(delta, still) {
-    const { context, desk } = this;
+    const { context, station: desk } = this;
     context.poseTime += delta;
     if (!still) context.time += delta;
     if (this.slide !== this.slideGoal) {
@@ -242,7 +329,11 @@ class Actor {
     }
     if (this.script) {
       const script = this.script;
-      if (script.next(delta).done && this.script === script) this.script = null;
+      if (script.next(delta).done && this.script === script) {
+        this.script = null;
+        this.walking = this.held = false;
+        this.endTrip(true); // an order without a walk ends with its script
+      }
     } else {
       const rest = this.rest === 'sit' && this.place !== 'seat' ? 'stand' : this.rest;
       this.setPose(rest, rest === 'sleep' ? 1.6 : 0.45);
@@ -252,6 +343,11 @@ class Actor {
     context.carry = this.carryColor !== null;
     context.keyZ = -(0.3 * desk.depth + 0.5 + this.slide);
     context.mugZ = -(0.28 * desk.depth + 0.5 + this.slide);
+    if (this.act && (this.act.time += delta) >= this.act.seconds) this.endAct(true);
+    if (this.hidden) { // everything goes on, only the drawing waits
+      this.stale = true;
+      return;
+    }
     if (still) return this.draw(1);
 
     const resting = !this.script && (this.poseName === 'sit' || this.poseName === 'stand');
@@ -266,6 +362,8 @@ class Actor {
   }
 
   draw(delta) {
+    this.stale = false;
+    this.cast.drawn += 1;
     const { pose, from, context } = this;
     POSES[this.poseName](pose, context);
     this.gesture?.apply(pose, context, this.gesture.time / this.gesture.seconds);
@@ -275,6 +373,7 @@ class Actor {
     talk(pose, context, this.talkAmount);
     this.carryAmount = approach(this.carryAmount, context.carry ? 1 : 0, delta * 3);
     holdFolder(pose, context, ease(this.carryAmount));
+    this.act?.apply(pose, context, this.act.time / this.act.seconds);
     const sipping = pose[P.mug] > 0.5;
     if (sipping !== this.sipping) {
       this.sipping = sipping;
@@ -302,7 +401,10 @@ export class Cast {
     const designs = dressStudio(seated, (id) => departments.get(id)?.color ?? '#D9A94E');
     this.people = new People(office.scene, office.materials, designs);
     this.actors = new Map(seated.map((agent, i) => [agent.id, new Actor(this, agent, office.desks.get(agent.deskId), this.people.members[i])]));
-    for (const actor of this.actors.values()) this.people.tint(actor.member, 'mug', actor.desk.mug.color);
+    this.crowd = [...this.actors.values()];
+    this.crowd.forEach((actor, index) => { actor.index = index; });
+    this.drawn = 0; // people drawn in the last frame
+    for (const actor of this.crowd) this.people.tint(actor.member, 'mug', actor.desk.mug.color);
     this.fillEngineRoom(office.engine.rack);
   }
 
@@ -323,12 +425,46 @@ export class Cast {
 
   update(delta) {
     this.now += delta;
-    for (const actor of this.actors.values()) actor.update(delta, this.still);
-    this.people.commit();
+    this.drawn = 0;
+    const { camera } = this.office;
+    for (const actor of this.crowd) {
+      _v.set(actor.x, 1, actor.z).project(camera);
+      const room = 2.5 * camera.zoom; // so that raised arms and walkers at the edge are complete
+      actor.hidden = Math.abs(_v.x) > 1 + room * 2 / (camera.right - camera.left) || Math.abs(_v.y) > 1 + room * 2 / (camera.top - camera.bottom);
+      actor.update(delta, this.still);
+    }
+    if (this.drawn) this.people.commit();
+  }
+
+  /** The nearest person standing or walking just ahead on the way to `point`. */
+  inTheWay(actor, point) {
+    const dx = point.x - actor.x;
+    const dz = point.z - actor.z;
+    const length = Math.hypot(dx, dz) || 1;
+    let best = null;
+    let nearest = Math.min(MEET, length + 0.1);
+    for (const other of this.crowd) {
+      if (other === actor || other.place === 'seat') continue;
+      const ox = other.x - actor.x;
+      const oz = other.z - actor.z;
+      const distance = Math.hypot(ox, oz);
+      // Somebody beside counts too if they go first, so that two people never walk as one.
+      const ahead = (ox * dx + oz * dz) / length;
+      const goesFirst = other.walking && !other.held && other.index < actor.index && distance < 0.55;
+      if (distance >= nearest || ahead < distance * (goesFirst ? -0.3 : 0.45)) continue;
+      nearest = distance;
+      best = other;
+    }
+    return best;
+  }
+
+  /** Everybody close by who is on their feet, as obstacles for a way around. */
+  standingNear(actor) {
+    return this.crowd.filter((other) => other !== actor && other.place !== 'seat' && Math.hypot(other.x - actor.x, other.z - actor.z) < 4);
   }
 
   moveChair(actor) {
-    const { facing, chair } = actor.desk;
+    const { facing, chair } = actor.station;
     for (const { mesh, index, matrix } of chair) {
       _m.copy(matrix);
       _m.elements[12] -= facing.x * actor.slide;
@@ -341,23 +477,33 @@ export class Cast {
   showDeskMug(actor, shown) {
     for (const { mesh, index, matrix } of actor.desk.mug.parts) {
       _m.copy(matrix);
-      if (!shown) _m.scale(new THREE.Vector3(0, 0, 0));
+      if (!shown) _m.scale(NO_SIZE);
       mesh.setMatrixAt(index, _m);
       mesh.instanceMatrix.needsUpdate = true;
     }
   }
 
   // ---- Orders from agents.js ------------------------------------------------------------
-  /** Starts an activity: idle, typing, raise, slump, celebrate, sleep, stand or sit. */
-  perform(id, activity) {
+  /** Starts an activity and resolves when it ends or settles. See agents.js for the names. */
+  perform(id, activity, seconds = 3.5) {
     const actor = this.actors.get(id);
+    this.start(actor, activity, seconds);
+    return new Promise((resolve) => {
+      if (actor.script) actor.trip = { resolve, deskId: null };
+      else resolve({ arrived: true, agentId: id, deskId: null });
+    });
+  }
+
+  start(actor, activity, seconds) {
     const rest = { typing: 'typing', sleep: 'sleep', sit: 'sit' }[activity];
     if (rest) return actor.run(actor.thenRest(actor.home(), rest), rest);
-    if (activity === 'celebrate') return actor.run(actor.celebrate());
+    if (activity === 'celebrate' || activity === 'cheer') return actor.run(actor.celebrate(activity === 'cheer'), actor.rest === 'typing' ? 'sit' : undefined);
+    if (activity === 'discourage') return actor.run(actor.slumpFor(seconds));
+    if (activity === 'attend') return actor.run(actor.thenRest(actor.home(), 'sit'), 'sit');
     if (activity === 'stand') return actor.run(actor.thenRest(actor.rise(), 'stand'), 'stand');
     // These happen wherever the person is. Someone half-way into a chair finishes first.
-    const settled = { idle: 'sit', raise: 'raise', slump: 'slump' }[activity];
-    const between = actor.place === 'front' ? actor.takeSeat() : null;
+    const settled = { idle: 'sit', raise: 'raise', slump: 'slump', meeting: 'meeting' }[activity];
+    const between = actor.place === 'front' ? actor.takeSeat(actor.station) : null;
     actor.run(between ? actor.thenRest(between, settled) : null, settled);
   }
 
@@ -377,6 +523,68 @@ export class Cast {
     });
   }
 
+  /** Walks into the War Room and sits down at the table. */
+  meet(id) {
+    const actor = this.actors.get(id);
+    const place = this.meetingPlace(actor);
+    return new Promise((resolve) => {
+      if (!place) return resolve({ arrived: false, agentId: id, deskId: 'war-room' });
+      actor.run(actor.join(place.seat, place.spot), 'stand');
+      actor.goal = place.seat ? null : place.spot;
+      actor.meetingSeat = place.seat ?? place.spot;
+      actor.trip = { resolve, deskId: 'war-room' };
+    });
+  }
+
+  meetingPlace(actor) {
+    const taken = this.crowd.filter((other) => other !== actor && other.meetingSeat).map((other) => other.meetingSeat);
+    if (actor.meetingSeat) return actor.meetingSeat.chair ? { seat: actor.meetingSeat } : { spot: actor.meetingSeat };
+    const seat = this.office.meeting.find((item) => !taken.includes(item));
+    if (seat) return { seat };
+    for (const [dx, dz] of [[-5.3, 0], [5.3, 0], [-5.3, 1.4], [5.3, 1.4], [-5.3, -1.4], [5.3, -1.4], [-4.2, 3.2], [4.2, 3.2], [-2, 3.4], [2, 3.4], [0, 3.4], [-4.2, -3.2], [4.2, -3.2]]) {
+      const spot = { x: MEETING_TABLE.x + dx, z: MEETING_TABLE.z + dz, yaw: yawTowards(-dx, -dz) };
+      if (this.nav.isOpen(spot.x, spot.z) && taken.every((t) => t.chair || Math.hypot(t.x - spot.x, t.z - spot.z) > PERSONAL_SPACE)) return { spot };
+    }
+    return null;
+  }
+
+  /** One short action: give, take or review. `towards` is the id of the other person. */
+  act(id, name, towards) {
+    const actor = this.actors.get(id);
+    const other = this.actors.get(towards);
+    actor.endAct(false);
+    if (other) actor.context.side = (other.x - actor.x) * Math.cos(actor.yaw) - (other.z - actor.z) * Math.sin(actor.yaw) < 0 ? -1 : 1;
+    return new Promise((resolve) => { actor.act = { ...ACTS[name], time: 0, resolve }; });
+  }
+
+  /** Puts somebody in the right place and posture at once, for a state that nobody saw begin. */
+  settle(id, place, activity) {
+    const actor = this.actors.get(id);
+    actor.run(null, 'sit');
+    actor.carryColor = null;
+    actor.carryAmount = 0;
+    actor.goal = null;
+    const meeting = place === 'war' ? this.meetingPlace(actor) : null;
+    if (meeting?.spot) {
+      actor.sitDown(actor.desk); // tidies the chair
+      Object.assign(actor, { ...meeting.spot, place: 'floor', meetingSeat: meeting.spot });
+    } else {
+      actor.sitDown(meeting?.seat ?? actor.desk);
+      actor.meetingSeat = meeting?.seat ?? null;
+    }
+    actor.rest = { typing: 'typing', sleep: 'sleep', meeting: 'meeting', raise: 'raise' }[activity] ?? 'sit';
+    actor.setPose(actor.rest, 0);
+  }
+
+  setCarry(id, color) {
+    const actor = this.actors.get(id);
+    actor.carryColor = color;
+    if (color !== null) this.people.tint(actor.member, 'folder', color);
+  }
+
+  /** True when the person sits at their own desk. */
+  isHome(id) { const actor = this.actors.get(id); return actor.place === 'seat' && actor.station === actor.desk; }
+
   /** A free place beside the desk, facing whoever sits there. */
   visitorSpot(actor, desk) {
     const taken = [...this.actors.values()].filter((other) => other !== actor && other.place === 'floor').map((other) => other.goal ?? other);
@@ -389,6 +597,11 @@ export class Cast {
   stopTalking(id) { this.actors.get(id).talkUntil = 0; }
 
   /** World position just above the head. */
-  crown(id, out) { return this.people.crown(this.actors.get(id).member, out); }
+  crown(id, out) {
+    const actor = this.actors.get(id);
+    if (actor.stale) { actor.draw(0); this.people.commit(); }
+    return this.people.crown(actor.member, out);
+  }
+  isHidden(id) { return this.actors.get(id).hidden; }
   isAsleep(id) { return this.actors.get(id).poseName === 'sleep'; }
 }

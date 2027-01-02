@@ -8,6 +8,6 @@
   "scripts": {
     "start": "node server.js",
     "org": "node scripts/build-org.mjs",
-    "verify": "node scripts/verify-office.mjs && node scripts/verify-live.mjs"
+    "verify": "node scripts/verify-office.mjs && node scripts/verify-live.mjs && node scripts/verify-choreography.mjs"
   }
 }
