@@ -10,7 +10,8 @@ Read this file before changing anything in `studio-office/`, and update it in th
 
 ## Ground rules
 
-- Everything for this feature stays inside `studio-office/`, except the hook entries in `.claude/settings.json`. The server only reads files outside it, and never writes to the game repository. It writes `nav.json` and the files in `data/`.
+- **[PRIVACY-POLICY.md](PRIVACY-POLICY.md) comes first**, for every person and agent who works here. See [Privacy and Git safety](#privacy-and-git-safety).
+- Everything for this feature stays inside `studio-office/`, except the hook and deny entries in `.claude/settings.json`, the policy import in `CLAUDE.md` and the private entries in `.gitignore`. The server only reads files outside it, and never writes to the game repository. It writes `nav.json` and the files in `data/`.
 - **The game repository may be private while this one is public.** Never copy its texts, or screenshots that show them, into this repository. Tests use made-up projects.
 - **Never show a number, state or event that was not recorded or read from a real file.** Unknown is `null` in the data and `—` on screen.
 - **No work animation without a recorded event.** Every order to a person names its event in `agents.journal`. Idle habits must never look like work, and history is never acted out as new.
@@ -27,6 +28,9 @@ npm start        # http://localhost:4000, needs Node 18+ and internet access for
 npm run game     # starts Claude Code in the game's folder, seen by the office
 npm run studio   # starts Claude Code here with the game's folder added, so the 49 agents can work on it
 npm run check-setup  # checks this computer and what the running office has seen
+npm run protect  # installs the privacy check for commits and pushes on this computer. Run it yourself, once, and after it changes
+npm run approve  # add `-- <file>`: you looked at a blocked file and it may be public
+npm run check-privacy  # checks every file of the last commit
 npm run project  # shows which game repository the office reads; add `-- <folder>` to choose one
 npm run org      # rebuilds org.json from the agent files and prints the roster
 npm run verify   # desks, looks, overlaps, walking room, org.json, nav.json routes, engine setting, live activity, screens
@@ -41,6 +45,11 @@ node scripts/verify-office.mjs --table   # prints the desk table below
 | `hooks/emit.js` | **The recorder.** A Claude Code hook that adds one line to `data/events.jsonl` |
 | `hooks/sanitise.js` | Turns payload values into text that is safe to store |
 | `hooks/words.js` | Keeps the words of an open question in `data/asks/` and deletes them |
+| `hooks/guard.js`, `privacy/command.js` | Refuses publishing, switching safeguards off, and writing game text here |
+| `hooks/privacy-context.js` | Gives the policy to every session and agent |
+| `privacy/check.js`, `rules.js`, `private-text.js` | The check behind the Git hooks |
+| `scripts/protect.mjs`, `privacy/installed.js` | `npm run protect` and `npm run approve` |
+| `scripts/verify-privacy.mjs` | Tests of all safeguards, in temporary repositories |
 | `hooks/sample.js` | Development tool: records the shape of a payload without its text. Not registered |
 | `hooks/settings.backup.json` | `.claude/settings.json` as it was before this stage |
 | `status/engine.js` | Events in, agent states and counts out. Pure, no files |
@@ -398,7 +407,7 @@ Claude Code -> hooks/emit.js -> data/events.jsonl -> server (status/) -> /events
 
 The recorder is registered in `.claude/settings.json` **beside** the existing hooks. No existing entry was changed; restore `hooks/settings.backup.json` to undo it. It runs with `async: true` where a short delay does not matter, so Claude Code does not wait. `Stop`, `StopFailure`, `Interrupt` and `SessionEnd` are not async, because an async hook is killed when Claude Code exits right after them. It prints nothing, always exits 0 and has a 5 second timeout. Without Node or without this folder it does nothing.
 
-**Sessions in the game's folder.** Claude Code loads these hooks only for a session started in this repository. `npm run game` starts one in the game's folder and passes the recorder's entries, and no others, with `--settings` for that session only. Nothing is written to the game repository or to your personal settings. The studio's agents and skills do not exist there; for those use `npm run studio`. Options after `--` go to Claude Code. `sessions[].place` is `game`, `studio`, `other`, or `null` when unknown.
+**Sessions in the game's folder.** Claude Code loads these hooks only for a session started in this repository. `npm run game` starts one in the game's folder and passes the entries of the recorder and the privacy guard, and no others, with `--settings` for that session only. Nothing is written to the game repository or to your personal settings. The studio's agents and skills do not exist there; for those use `npm run studio`. Options after `--` go to Claude Code. `sessions[].place` is `game`, `studio`, `other`, or `null` when unknown.
 
 Checked against the official hooks reference and real payloads of Claude Code 2.1.358 (`data/raw-sample.jsonl`).
 
@@ -614,6 +623,25 @@ Hand-overs, six agents at once, tools, files, done, a blocked `rm`, a permission
 - `git pull` or an edit that changes a picture makes it new. Two edits of the same file show one sheet.
 - The feed holds the last 50 events. If more arrive between two messages, symbols or walks can be missing, but the states are right.
 - Agent teams, git worktrees and Windows were not tested.
+
+## Privacy and Git safety
+
+This repository is public and the game's is private. Each layer works without the others.
+
+| Layer | What it does | What it cannot do |
+|---|---|---|
+| `PRIVACY-POLICY.md` | Imported by `CLAUDE.md`, and given to every session and every agent when it starts, including built-in and future ones and those in the game's folder (`npm run game`) | It is an instruction |
+| `.gitignore` | Leaves out recorded activity, local settings, evidence pictures and keys | Nothing for files that are added by force or already tracked |
+| `hooks/guard.js` and `permissions.deny` | Refuses `git push`, every change on GitHub, new remotes, `--no-verify`, changes to Git hooks, and writing game text or keys into files here that Git does not ignore | Reads commands, so a program can hide one. Only for sessions that load these settings |
+| `pre-commit`, `commit-msg` | Checks the staged files and the message | Can be skipped by you with `--no-verify` |
+| `pre-push` | Checks everything that would become public, each commit and message, also what a later commit removed. Refuses every push from a Claude session | Works only where `npm run protect` was run |
+
+**What is blocked:** files that belong on one computer; recorded activity under any name; known kinds of keys, and passwords in quotes; personal folder paths; any file that the game's repository holds or ever held; eight words in a row that are also in a text file of the game, unless they are public already; labels of five words or more that the office recorded; every picture or other binary file, until you approve that exact version. A message names the file, line and rule and never repeats the text.
+
+- The Git hooks run a copy in `.git/studio-guard/`, so that other branches are protected too. `npm start`, `npm run check-setup` and each new Claude session say when it is missing or out of date. Without Node.js or the copy, commits and pushes are refused. Existing hooks are never overwritten.
+- `npm run approve` and `npm run protect` refuse to run for Claude. Approvals are kept in `.git/studio-guard/approved.json`.
+- **Not caught:** a retelling in other words, single names, a picture you approve without looking, and text typed into a website. If the game is not on the computer, nothing can be compared with it; the check says so.
+- Tested with real Claude Code 2.1.358 and scripted answers: the main session, all 49 agents, three built-in agents, an agent started by an agent and a newly added one all received the policy. Three differently written pushes by an agent were refused, with permission prompts switched off.
 
 ## Later stages
 

@@ -10,8 +10,11 @@
     "game": "node scripts/claude.mjs game",
     "studio": "node scripts/claude.mjs studio",
     "check-setup": "node scripts/check-setup.mjs",
+    "protect": "node scripts/protect.mjs install",
+    "approve": "node scripts/protect.mjs approve",
+    "check-privacy": "node privacy/check.js all",
     "project": "node scripts/set-project.mjs",
     "org": "node scripts/build-org.mjs",
-    "verify": "node scripts/verify-office.mjs && node scripts/verify-live.mjs && node scripts/verify-screens.mjs && node scripts/verify-choreography.mjs"
+    "verify": "node scripts/verify-office.mjs && node scripts/verify-live.mjs && node scripts/verify-screens.mjs && node scripts/verify-choreography.mjs && node scripts/verify-privacy.mjs"
   }
 }

@@ -35,6 +35,24 @@ tests/sandboxes/
 # Created on first use by /consistency-check and /architecture-review
 docs/consistency-failures.md
 
+# === Private: never in this public repository ===
+# See studio-office/PRIVACY-POLICY.md. Ignoring does not protect a file that Git
+# already tracks; the Git check (`npm run protect` in studio-office/) does.
+studio-office/data/*
+!studio-office/data/.gitignore
+# Payload shapes without any values
+!studio-office/data/raw-sample.jsonl
+events.jsonl
+team-status.json
+project.local.json
+production/qa/evidence/
+.env.*
+!.env.example
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+
 # === Build Output ===
 build/
 builds/

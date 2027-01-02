@@ -115,10 +115,11 @@ try {
     assert.equal(asks(), '');
     assert.ok(!/Which drink|NOTICE|hunter2|CHOICE|ANSWER/.test(readFileSync(path.join(data, 'events.jsonl'), 'utf8')));
   });
-  await check('a session in the game folder gets this recorder and nothing else from the settings', async () => {
+  await check('a session in the game folder gets this recorder, the privacy guard and nothing else from the settings', async () => {
     const { hooks } = await recorderSettings(path.dirname(OFFICE));
     const all = Object.values(hooks).flat().flatMap((group) => group.hooks.map((hook) => hook.command));
-    assert.ok(all.length >= 15 && all.every((command) => command.includes(`"${OFFICE}/hooks/emit.js"`) && !command.includes('CLAUDE_PROJECT_DIR')));
+    assert.ok(all.length >= 15 && all.every((command) => command.includes(`"${OFFICE}/hooks/`) && !command.includes('CLAUDE_PROJECT_DIR')));
+    for (const name of ['emit.js', 'guard.js', 'privacy-context.js']) assert.ok(all.some((command) => command.includes(name)), name);
     await assert.rejects(recorderSettings('/tmp/$(x)'));
   });
   await check('npm run game and npm run studio start Claude Code in the right folder, whatever is added', () => {
