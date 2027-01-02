@@ -37,6 +37,7 @@ export class Engine {
     this.seen = new Set();
     this.feed = [];
     this.times = []; // { at, tier } of each event, for the event rate and the chart
+    this.officeFolder = null; // how the hooks write this repository's own folder
     this.projectFolder = null; // how the hooks write the folder of the game
     this.lastCheck = null; // the newest test or build command
     this.total = 0;
@@ -46,7 +47,7 @@ export class Engine {
   session(id) {
     if (!this.sessions.has(id)) {
       this.sessions.set(id, {
-        id, startedAt: null, endedAt: null, lastAt: null, busy: false, command: null, prompts: 0, team: null,
+        id, startedAt: null, endedAt: null, lastAt: null, busy: false, command: null, folder: null, prompts: 0, team: null,
         runs: new Map(), launches: [], asks: [], handing: new Map(), files: new Set(), blocked: new Set(),
         counts: { handoffs: 0, rejects: 0 }, error: null,
       });
@@ -105,6 +106,7 @@ export class Engine {
   onSessionStart(session, event, at) {
     // Compacting a long conversation also sends SessionStart. That is not a new start.
     if (session.startedAt === null || event.source === 'resume') session.startedAt = at;
+    session.folder = event.folder ?? session.folder;
     session.busy = false;
     return 'idle';
   }
@@ -203,11 +205,11 @@ export class Engine {
     if (people.size === 1) key = asks[0].key; // one unanswered request
     else if (!people.size && !open.length) key = null; // nobody but the main session
     if (key === undefined) {
-      asks.push({ id: event.id, key: undefined, agent: 'unknown', tool: null, at, noticed: true, notice: event.notice ?? null, kind, detail: null });
-      for (const ask of asks) ask.notice ??= event.notice ?? null;
+      asks.push({ id: event.id, key: undefined, agent: 'unknown', tool: null, at, noticed: true, notice: null, kind, detail: null });
+      for (const ask of asks) if (!ask.notice) Object.assign(ask, { notice: event.notice ?? null, noticeId: event.id });
     } else {
       if (!asks.length) asks.push({ id: event.id, key, agent: MAIN, tool: null, at, noticed: true, notice: null, kind, detail: null });
-      for (const ask of asks) Object.assign(ask, { noticed: true, notice: ask.notice ?? event.notice ?? null });
+      for (const ask of asks) Object.assign(ask, { noticed: true }, !ask.notice && { notice: event.notice ?? null, noticeId: event.id });
       const run = session.runs.get(key);
       if (run && run.closedAt === null && run.waitingAt === null) Object.assign(run, { waitingAt: at, eventId: event.id });
       event = Object.assign(event, { agent: run?.agent ?? MAIN });
@@ -458,7 +460,7 @@ export class Engine {
         eventsPerMinute: !this.total || only ? null : Math.round(this.times.filter(({ at }) => at >= since && at <= now).length / RULES.rateWindowMinutes * 100) / 100,
       },
       sessions: all.sort((a, b) => b.lastAt - a.lastAt).slice(0, RULES.sessions).map((session) => ({
-        id: session.id, state: this.label(session, now), startedAt: iso(session.startedAt), lastEventAt: iso(session.lastAt), selected: session === chosen,
+        id: session.id, state: this.label(session, now), startedAt: iso(session.startedAt), lastEventAt: iso(session.lastAt), place: this.placeOf(session), selected: session === chosen,
       })),
       tiers: Object.fromEntries(Object.entries(TIERS).map(([tier, key]) => {
         const inTier = (agent) => String(this.byId.get(agent.id).tier) === tier;
@@ -483,6 +485,18 @@ export class Engine {
       return open;
     });
     return list.sort((a, b) => a.since.localeCompare(b.since)).slice(0, RULES.requests);
+  }
+
+  /** The events whose words are still needed: somebody in a live session waits for your answer. */
+  openWords(now) {
+    return new Set([...this.sessions.values()].filter((session) => this.isLive(session, now)).flatMap((session) => session.asks.flatMap((ask) => [ask.id, ask.noticeId])));
+  }
+
+  /** Where a session was started: in this repository, in the game, or elsewhere. */
+  placeOf({ folder }) {
+    const inside = (root) => folder === root || folder.startsWith(`${root}/`);
+    if (folder === null) return null;
+    return this.projectFolder && inside(this.projectFolder) ? 'game' : isHere(folder) || (this.officeFolder && inside(this.officeFolder)) ? 'studio' : 'other';
   }
 
   /** Events of the last 30 minutes by clock minute and tier. Minutes without events are left out. */

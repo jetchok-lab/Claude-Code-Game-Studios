@@ -10,6 +10,7 @@ import { Engine } from './engine.js';
 import { NO_PROJECT, readProject } from './project.js';
 import { findProject } from './project-path.js';
 import { safePath } from '../hooks/sanitise.js';
+import { dropWords, readWords } from '../hooks/words.js';
 
 const TICK_MS = 500;
 const SETTLE_MS = 400; // hooks run side by side, so lines can land slightly out of order
@@ -38,8 +39,7 @@ export function parseEvent(line) {
   if (!event.id || !event.sessionId || !Number.isFinite(Date.parse(event.ts))) return null;
   for (const key of ['toolUseId', 'target', 'startedRun', 'reportedRun', 'status', 'source', 'reason', 'notification']) if (name(raw[key])) event[key] = raw[key];
   if (text(raw.task)) event.task = text(raw.task, 100);
-  if (text(raw.question, 220)) event.question = text(raw.question, 220);
-  if (text(raw.notice, 160)) event.notice = text(raw.notice, 160);
+  if (text(raw.folder, 400)) event.folder = text(raw.folder, 400);
   if (['test', 'build'].includes(raw.check)) Object.assign(event, { check: raw.check, checkResult: ['pass', 'fail'].includes(raw.checkResult) ? raw.checkResult : null });
   for (const key of ['interrupted', 'background']) if (raw[key] === true) event[key] = true;
   if (Array.isArray(raw.openRuns)) event.openRuns = raw.openRuns.map(name).filter(Boolean);
@@ -56,6 +56,7 @@ export class StatusStore extends EventEmitter {
     this.file = path.join(dataDir, 'events.jsonl');
     this.sessionsDir = path.join(dataDir, 'sessions');
     this.engine = new Engine(roster);
+    this.engine.officeFolder = safePath(path.dirname(office), path.dirname(office), homedir());
     this.logs = new Map(); // session id -> log file
     this.saved = new Set(); // event ids already in a session log
     this.broken = new Set(); // logs that end in half a line
@@ -70,8 +71,9 @@ export class StatusStore extends EventEmitter {
 
   async start() {
     await mkdir(this.sessionsDir, { recursive: true });
-    const past = await this.loadSaved();
     await this.lock();
+    if (this.recording) await this.forgetOldWords();
+    const past = await this.loadSaved();
     await this.readNew();
     this.waiting.push(...past);
     await this.applyUntil(Date.now());
@@ -114,6 +116,30 @@ export class StatusStore extends EventEmitter {
     this.recording = true;
   }
 
+  /** An earlier version wrote questions and notices into the logs. Takes them out. */
+  async forgetOldWords() {
+    const clean = (body) => body.split('\n').map((line) => {
+      if (!/"(question|notice)":/.test(line)) return line;
+      try { const { question, notice, ...event } = JSON.parse(line); return JSON.stringify(event); } catch { return ''; }
+    }).join('\n');
+    for (const name of await readdir(this.sessionsDir)) {
+      const file = path.join(this.sessionsDir, name);
+      const body = name.endsWith('.jsonl') ? await readFile(file, 'utf8') : '';
+      if (clean(body) === body) continue;
+      await writeFile(`${file}.new`, clean(body), { mode: 0o600 });
+      await rename(`${file}.new`, file);
+    }
+    const old = `${this.file}.old`; // hooks may add lines at any moment, so the file moves away first
+    if (!(await stat(old).catch(() => null))) { // it is there when an earlier clean-up was cut off
+      const body = await readFile(this.file, 'utf8').catch(() => '');
+      if (clean(body) === body) return;
+      await rename(this.file, old);
+    }
+    await new Promise((resolve) => { setTimeout(resolve, 300); });
+    await appendFile(this.file, clean(await readFile(old, 'utf8')), { mode: 0o600 });
+    await unlink(old);
+  }
+
   /** Lets the next server record at once. Synchronous, because it runs while the process ends. */
   release() {
     if (!this.recording) return;
@@ -150,6 +176,7 @@ export class StatusStore extends EventEmitter {
       }
       if (Date.now() - (this.evidenceAt ?? 0) > EVIDENCE_MS) await this.checkEvidence();
       await this.save();
+      if (this.recording) dropWords(this.dataDir, this.engine.openWords(Date.now()), this.engine.seen);
       await this.publish();
       this.failing = false;
     } catch (error) {
@@ -214,6 +241,7 @@ export class StatusStore extends EventEmitter {
     const due = this.waiting.splice(0, later < 0 ? this.waiting.length : later);
     for (const event of due) {
       const line = JSON.stringify(event); // before apply, so the log holds what was recorded
+      Object.assign(event, readWords(this.dataDir, event)); // never part of the log
       if (this.engine.apply(event, Date.now()) && !this.saved.has(event.id)) this.unsaved.push({ event, line });
     }
     await this.save();

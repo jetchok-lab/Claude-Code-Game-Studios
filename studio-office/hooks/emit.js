@@ -1,12 +1,14 @@
 // Claude Code hook: writes one line of metadata per event to data/events.jsonl.
-// It reads the hook payload from stdin and keeps names, paths and outcomes, plus the words with
-// which Claude asks you something, with anything secret-looking hidden. It never keeps prompts,
-// answers, file contents, command arguments or error output. It prints nothing and always exits 0, so it cannot block or change what Claude Code does.
+// It reads the hook payload from stdin and keeps names, paths and outcomes. It never keeps prompts,
+// answers, file contents, command arguments or error output. The words with which Claude asks you
+// something are kept apart (words.js) and only until you have answered. It prints nothing and
+// always exits 0, so it cannot block or change what Claude Code does.
 import { appendFileSync, existsSync, mkdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { forgetWords, keepWords } from './words.js';
 import { bracketed, checkCommand, commandSummary, exitCode, safePath, safeText, slashCommand } from './sanitise.js';
 
 const CHECKOUT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -76,7 +78,7 @@ function checked(input, ok) {
 
 /** What to record for each event. Returns a list, because one batch can hold several blocked calls. */
 const RECORD = {
-  SessionStart: (input) => [{ message: 'Session started', source: id(input.source) }],
+  SessionStart: (input) => [{ message: 'Session started', source: id(input.source), folder: safePath(input.cwd, CHECKOUT, homedir()) }],
   SessionEnd: (input) => [{ message: 'Session ended', reason: id(input.reason) }],
   UserPromptSubmit(input) {
     // Claude Code hands a background agent's result to Claude as a prompt. Nobody typed that one.
@@ -138,8 +140,14 @@ try {
   // Claude Code's own helpers, such as prompt suggestions, stop with an empty agent type.
   const helper = /^Subagent/.test(hook) && input.agent_type === '';
   if (Object.hasOwn(RECORD, hook ?? '') && !helper) {
-    const lines = RECORD[hook](input).map((fields) => JSON.stringify({
-      id: randomUUID(), ts, sessionId: id(input.session_id), hook, ...whoOf(input, hook),
+    const session = id(input.session_id);
+    if (session) forgetWords(DATA, session, hook, input.tool_name);
+    const lines = RECORD[hook](input).map(({ question: asked, notice, ...fields }) => {
+      const event = randomUUID();
+      if (session && (asked || notice)) keepWords(DATA, { session, run: id(input.agent_id), event, question: asked, notice });
+      return { event, fields };
+    }).map(({ event, fields }) => JSON.stringify({
+      id: event, ts, sessionId: id(input.session_id), hook, ...whoOf(input, hook),
       tool: null, filePath: null, command: null, ok: null, message: null,
       run: id(input.agent_id), ...fields,
     }));

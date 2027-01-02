@@ -2,12 +2,14 @@
 // Works in a temporary folder with made-up events and never touches data/.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync, appendFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, realpathSync, statSync, symlinkSync, utimesSync, writeFileSync, appendFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkCommand, commandSummary, safeDocument, safePath, safeText } from '../hooks/sanitise.js';
+import { keepWords } from '../hooks/words.js';
+import { recorderSettings } from '../status/recorder-hooks.js';
 import { Engine } from '../status/engine.js';
 import { parseResults, readBoard } from '../status/board.js';
 import { findProject } from '../status/project-path.js';
@@ -90,14 +92,47 @@ try {
     assert.equal(last.command, '/team-audio');
   });
 
-  await check('a question to you is kept without choices or answer; its secrets are hidden', () => {
-    const before = readFileSync(path.join(temp, 'hook/events.jsonl'), 'utf8').length;
+  await check('the words of a question stay out of the log and go when it is answered, with or without an office', () => {
+    const data = path.join(temp, 'hook');
+    const asks = () => readdirSync(path.join(data, 'asks')).map((file) => readFileSync(path.join(data, 'asks', file), 'utf8')).join('');
+    const send = (fields) => record(JSON.stringify({ session_id: 'abc', ...fields }));
     const ask = { questions: [{ question: 'Which drink first? password: hunter2', options: [{ label: 'CHOICE' }] }, { question: 'Second' }] };
-    record(JSON.stringify({ session_id: 'abc', hook_event_name: 'PermissionRequest', tool_name: 'AskUserQuestion', tool_input: ask }));
-    record(JSON.stringify({ session_id: 'abc', hook_event_name: 'PostToolUse', tool_name: 'AskUserQuestion', tool_input: { ...ask, answers: { a: 'ANSWER' } } }));
-    const body = readFileSync(path.join(temp, 'hook/events.jsonl'), 'utf8').slice(before);
-    assert.match(body, /"question":"Which drink first\? \[hidden\] \(and 1 more\)"/);
-    assert.ok(!/hunter2|CHOICE|ANSWER/.test(body));
+    const question = { hook_event_name: 'PermissionRequest', tool_name: 'AskUserQuestion', tool_input: ask };
+    send({ hook_event_name: 'UserPromptSubmit', prompt: 'x' });
+    assert.equal(asks(), '');
+    send(question);
+    send({ hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'NOTICE' });
+    assert.match(asks(), /"question":"Which drink first\? \[hidden\] \(and 1 more\)"/);
+    assert.ok(asks().includes('NOTICE') && !/hunter2|CHOICE/.test(asks()));
+    assert.ok(readdirSync(path.join(data, 'asks')).every((file) => (statSync(path.join(data, 'asks', file)).mode & 0o77) === 0));
+    send({ hook_event_name: 'PostToolUse', tool_name: 'AskUserQuestion', tool_input: { ...ask, answers: { a: 'ANSWER' } } });
+    assert.equal(asks(), '');
+    for (const end of ['Stop', 'StopFailure', 'Interrupt', 'SessionEnd']) { send(question); send({ hook_event_name: end }); assert.equal(asks(), '', end); }
+    send({ ...question, session_id: 'crashed' });
+    const [left] = readdirSync(path.join(data, 'asks'));
+    utimesSync(path.join(data, 'asks', left), new Date(0), new Date(0));
+    send({ hook_event_name: 'SessionStart', source: 'startup' });
+    assert.equal(asks(), '');
+    assert.ok(!/Which drink|NOTICE|hunter2|CHOICE|ANSWER/.test(readFileSync(path.join(data, 'events.jsonl'), 'utf8')));
+  });
+  await check('a session in the game folder gets this recorder and nothing else from the settings', async () => {
+    const { hooks } = await recorderSettings(path.dirname(OFFICE));
+    const all = Object.values(hooks).flat().flatMap((group) => group.hooks.map((hook) => hook.command));
+    assert.ok(all.length >= 15 && all.every((command) => command.includes(`"${OFFICE}/hooks/emit.js"`) && !command.includes('CLAUDE_PROJECT_DIR')));
+    await assert.rejects(recorderSettings('/tmp/$(x)'));
+  });
+  await check('npm run game and npm run studio start Claude Code in the right folder, whatever is added', () => {
+    const bin = path.join(temp, 'bin');
+    const game = path.join(temp, 'launch game');
+    mkdirSync(bin);
+    mkdirSync(game);
+    writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\npwd -P\nfor a in "$@"; do echo "$a"; done\n', { mode: 0o755 });
+    const start = (mode) => spawnSync(process.execPath, [path.join(OFFICE, 'scripts/claude.mjs'), mode, '--', 'PROMPT'], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, STUDIO_OFFICE_PROJECT: game } }).stdout.trim().split('\n').slice(1);
+    const [folder, option, settings, ...rest] = start('game');
+    assert.deepEqual([folder, option, rest], [realpathSync(game), '--settings', ['--', 'PROMPT']]);
+    assert.deepEqual(Object.keys(JSON.parse(settings)), ['hooks']);
+    assert.deepEqual(start('studio'), [realpathSync(path.dirname(OFFICE)), `--add-dir=${game}`, '--', 'PROMPT']);
+    assert.deepEqual(readdirSync(game), []);
   });
   await check('a test or build result counts only when the command line settles it', () => {
     const cases = {
@@ -270,6 +305,12 @@ try {
     for (const [n, filePath] of ['~/Projects/my_game/a.gd', '~/Projects/my_game2/b.gd', '~/notes.md', 'c.md'].entries()) engine.apply(event(n, 'PostToolUse', { tool: 'Write', filePath, ok: true }));
     assert.equal(at(engine, 5).counts.filesChanged, 2);
   });
+  await check('a session says whether it was started in the game, here or elsewhere', () => {
+    const engine = new Engine(roster);
+    Object.assign(engine, { projectFolder: '~/Projects/my_game', officeFolder: '~/studio' });
+    for (const [i, folder] of ['~/Projects/my_game', '~/Projects/my_game/scenes', '~/studio', '~/other', undefined].entries()) engine.apply(event(i, 'SessionStart', { sessionId: `p${i}`, folder }));
+    assert.deepEqual(at(engine, 9).sessions.map((session) => session.place).reverse(), ['game', 'game', 'studio', 'other', null]);
+  });
 
   console.log('Project board');
   const project = path.join(temp, 'project');
@@ -409,6 +450,26 @@ try {
     await boot();
     await wait(2500);
     assert.deepEqual(await shots(), []); // after a restart it is history
+  });
+  await check('the office shows the words while the question is open, then removes them; older logs are cleaned', async () => {
+    const asked = { ...event(0, 'PermissionRequest', { tool: 'AskUserQuestion', sessionId: 's9' }), ts: new Date().toISOString() };
+    const noticed = { ...event(0, 'Notification', { agent: 'unknown', notification: 'permission_prompt', sessionId: 's9' }), ts: new Date().toISOString() };
+    keepWords(data, { session: 's9', run: null, event: asked.id, question: 'Which drink?' });
+    keepWords(data, { session: 's9', run: null, event: noticed.id, notice: 'Claude asks' });
+    const old = { ...event(0, 'Notification', { agent: 'unknown', notification: 'idle_prompt', sessionId: 's8', notice: 'OLDWORDS' }), ts: new Date(Date.now() + 5).toISOString() };
+    appendFileSync(path.join(data, 'events.jsonl'), [asked, noticed, old].map((item) => `${JSON.stringify(item)}\n`).join(''));
+    const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+    await wait(1700);
+    const open = async () => JSON.parse((await get('/status.json')).body).requests.filter((item) => item.sessionId === 's9').map((item) => [item.detail, item.message]);
+    assert.deepEqual([await open(), readdirSync(path.join(data, 'asks')).length], [[['Which drink?', 'Claude asks']], 2]);
+    await halt();
+    await boot();
+    assert.deepEqual(await open(), [['Which drink?', 'Claude asks']]); // a restart does not lose an open question
+    appendFileSync(path.join(data, 'events.jsonl'), `${JSON.stringify({ ...event(0, 'PostToolUse', { tool: 'AskUserQuestion', ok: true, sessionId: 's9' }), ts: new Date().toISOString() })}\n`);
+    await wait(1700);
+    assert.deepEqual([await open(), readdirSync(path.join(data, 'asks')).length], [[], 0]);
+    const files = ['events.jsonl', 'team-status.json', ...readdirSync(path.join(data, 'sessions')).map((file) => `sessions/${file}`)];
+    for (const file of files) assert.ok(!/OLDWORDS|Which drink|Claude asks/.test(readFileSync(path.join(data, file), 'utf8')), file);
   });
   await check('a restart keeps the history and repeats nothing', async () => {
     const before = JSON.parse((await get('/status.json')).body);

@@ -16,7 +16,9 @@ export function createTestPanel(office, labels, onClose) {
   const grid = document.createElement('div');
   const report = document.createElement('p');
   report.setAttribute('role', 'status');
-  panel.append(title, role, grid, report);
+  const speed = document.createElement('p');
+  setInterval(() => { if (!panel.hidden) speed.textContent = `Speed: ${office.fps ? `${Math.round(office.fps)} frames a second` : '—'}`; }, 1000);
+  panel.append(title, role, grid, report, speed);
   document.body.append(panel);
 
   let agent = null;

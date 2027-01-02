@@ -14,7 +14,7 @@ Read this file before changing anything in `studio-office/`, and update it in th
 - **The game repository may be private while this one is public.** Never copy its texts, or screenshots that show them, into this repository. Tests use made-up projects.
 - **Never show a number, state or event that was not recorded or read from a real file.** Unknown is `null` in the data and `—` on screen.
 - **No work animation without a recorded event.** Every order to a person names its event in `agents.journal`. Idle habits must never look like work, and history is never acted out as new.
-- **Never record** prompts, answers, file contents, command arguments, error output, environment variables or credentials. The one exception, asked for by the owner: the words of a question or notification to you, with anything secret-looking hidden.
+- **Never record** prompts, answers, file contents, command arguments, error output, environment variables or credentials. The words of a question or notification to you are shown while it is open, with anything secret-looking hidden. They never enter the log and are deleted once it is settled. Only the short launch label of an agent is kept.
 - Three.js `0.160.0` and its addons load from jsdelivr through the import map in `public/index.html`. There is no build step.
 - The server uses only the Node.js standard library and listens on `127.0.0.1:4000` (`PORT` overrides the port).
 - There are no image, font or model files. Textures are drawn on canvases at start-up with a fixed random seed.
@@ -24,6 +24,9 @@ Read this file before changing anything in `studio-office/`, and update it in th
 ```bash
 cd studio-office
 npm start        # http://localhost:4000, needs Node 18+ and internet access for Three.js
+npm run game     # starts Claude Code in the game's folder, seen by the office
+npm run studio   # starts Claude Code here with the game's folder added, so the 49 agents can work on it
+npm run check-setup  # checks this computer and what the running office has seen
 npm run project  # shows which game repository the office reads; add `-- <folder>` to choose one
 npm run org      # rebuilds org.json from the agent files and prints the roster
 npm run verify   # desks, looks, overlaps, walking room, org.json, nav.json routes, engine setting, live activity, screens
@@ -37,6 +40,7 @@ node scripts/verify-office.mjs --table   # prints the desk table below
 | `server.js` | Static files from `public/`, plus the endpoints listed under [API](#server-api) |
 | `hooks/emit.js` | **The recorder.** A Claude Code hook that adds one line to `data/events.jsonl` |
 | `hooks/sanitise.js` | Turns payload values into text that is safe to store |
+| `hooks/words.js` | Keeps the words of an open question in `data/asks/` and deletes them |
 | `hooks/sample.js` | Development tool: records the shape of a payload without its text. Not registered |
 | `hooks/settings.backup.json` | `.claude/settings.json` as it was before this stage |
 | `status/engine.js` | Events in, agent states and counts out. Pure, no files |
@@ -46,6 +50,8 @@ node scripts/verify-office.mjs --table   # prints the desk table below
 | `status/project.js` | Joins both readers and cleans every text |
 | `status/project-path.js`, `project.json` | Finds the game repository. `project.local.json` is the choice on this computer; Git ignores it |
 | `scripts/set-project.mjs` | `npm run project` |
+| `scripts/claude.mjs`, `status/recorder-hooks.js` | `npm run game` and `npm run studio` |
+| `scripts/check-setup.mjs` | `npm run check-setup`. Changes nothing |
 | `data/` | Recorded activity. Git ignores all of it except `raw-sample.jsonl` |
 | `scripts/verify-live.mjs` | Tests of the recorder, engine, board and endpoints, in a temporary folder |
 | `scripts/verify-screens.mjs` | Tests of what the screens say |
@@ -392,11 +398,13 @@ Claude Code -> hooks/emit.js -> data/events.jsonl -> server (status/) -> /events
 
 The recorder is registered in `.claude/settings.json` **beside** the existing hooks. No existing entry was changed; restore `hooks/settings.backup.json` to undo it. It runs with `async: true` where a short delay does not matter, so Claude Code does not wait. `Stop`, `StopFailure`, `Interrupt` and `SessionEnd` are not async, because an async hook is killed when Claude Code exits right after them. It prints nothing, always exits 0 and has a 5 second timeout. Without Node or without this folder it does nothing.
 
+**Sessions in the game's folder.** Claude Code loads these hooks only for a session started in this repository. `npm run game` starts one in the game's folder and passes the recorder's entries, and no others, with `--settings` for that session only. Nothing is written to the game repository or to your personal settings. The studio's agents and skills do not exist there; for those use `npm run studio`. Options after `--` go to Claude Code. `sessions[].place` is `game`, `studio`, `other`, or `null` when unknown.
+
 Checked against the official hooks reference and real payloads of Claude Code 2.1.358 (`data/raw-sample.jsonl`).
 
 | Event | Used for | Fields read |
 |---|---|---|
-| `SessionStart`, `SessionEnd` | Session time | `source`; `reason` |
+| `SessionStart`, `SessionEnd` | Session time | `source`, `cwd`; `reason` |
 | `UserPromptSubmit` | Activity, first slash command | Whether `prompt` starts with a command of this project, or is a background agent's report (then only its run id and status word) |
 | `PreToolUse`, `PostToolUse`, `PostToolUseFailure` | Current tool and file, files changed, launches | `tool_name`, `tool_use_id`, path, program names, `subagent_type`, `description` of a launch, the name of a `Skill` if it is a command of this project, `agentId` and `status` of its result, exit code, whether the command is a test or build |
 | `PostToolBatch` | Calls that were blocked. Claude Code reports these nowhere else | The fixed first words of `tool_response` |
@@ -409,12 +417,12 @@ Existing logging that stays as it was: `log-agent.sh` and `log-agent-stop.sh` wr
 
 ### Event format
 
-One JSON object per line. Always present: `id`, `ts`, `sessionId`, `hook`, `agent`, `tool`, `filePath`, `command`, `ok`, `message`, `attributed`, `run`. Unavailable values are `null`. A blocked call has the hook name `ToolBlocked`. Some events add `toolUseId`, `target`, `task`, `startedRun`, `background`, `openRuns`, `source`, `reason`, `status`, `reportedRun`, `notification`, `notice`, `question`, `check`, `checkResult` or `interrupted`.
+One JSON object per line. Always present: `id`, `ts`, `sessionId`, `hook`, `agent`, `tool`, `filePath`, `command`, `ok`, `message`, `attributed`, `run`. Unavailable values are `null`. A blocked call has the hook name `ToolBlocked`. Some events add `toolUseId`, `target`, `task`, `startedRun`, `background`, `openRuns`, `source`, `reason`, `status`, `reportedRun`, `notification`, `folder`, `check`, `checkResult` or `interrupted`.
 
 - `command` holds program names, such as `git commit, npm run`. Arguments are never kept.
 - `filePath` is relative to the project. Outside it, the home folder is written as `~`.
 - `message` is at most 120 characters. `task` is the short label given when an agent is launched, at most 100 characters, with anything that looks like a credential or email address hidden.
-- `question` (200 characters) and `notice` (160) are what Claude asks you, hidden in the same way. With the launch label they are the only free text that is stored.
+- What Claude asks you is never in this file; see `data/asks/` under [Files written](#files-written). The launch label is the only free text that is stored.
 - `check` is `test` or `build` for a known runner (npm, Godot, pytest, cargo and others). `checkResult` is `pass` or `fail` only if the outcome of the whole command line settles it: not behind a pipe, `;` or `||`, not in the background, not for a program that is missing. Else `null`.
 
 ### Who did what
@@ -484,7 +492,8 @@ A picture is new if it appeared while the server was running, kept its size and 
 
 - `data/events.jsonl`: everything the recorder wrote. Never cleaned up automatically. You may delete it while no session runs.
 - `data/sessions/<date-time>-<session id>.jsonl`: the same events per session, only ever added to. At start the server reads these and `events.jsonl`; the event `id` stops repeats.
-- `data/team-status.json`: the latest status, replaced in one step. Its clock values are from the time of writing.
+- `data/asks/<session>~<run>~<event id>.json`: the words of one open question (200 characters) or notification (160), readable only by you. The recorder deletes them when the question is answered, at your next prompt, and when the turn or session ends; the office deletes them as soon as nobody waits. After a crash they go within a day, once the office runs or a new session starts. Words that an earlier version wrote into the logs are removed when the office starts.
+- `data/team-status.json`: the latest status, replaced in one step. It holds those words too while the question is open. Its clock values are from the time of writing.
 - `data/.recorder.lock`: only one server writes. A second one on another port only shows, and takes over if the first disappears.
 
 ### Game project
@@ -588,7 +597,7 @@ The chart colours passed a check for colour-blind readers on this background. `s
 
 ### Seen with real Claude Code (2.1.358, scripted model answers, 2027-01-02)
 
-Hand-overs, six agents at once, tools, files, done, a blocked `rm`, a permission request, `/team-audio`, new screenshots, a server restart and a blocked stream were run. Every order had a matching event. For stage 5: a question, a permission request, an API error, five agents with a passing test, a hanging server and its return. Every number on the overview, the producer's monitors and the lounge TV was equal to `team-status.json`. Not run: a signed-in Claude with this version, and the frame rate on a MacBook Air.
+Hand-overs, six agents at once, tools, files, done, a blocked `rm`, a permission request, `/team-audio`, new screenshots, a server restart and a blocked stream were run. Every order had a matching event. For stage 5: a question, a permission request, an API error, five agents with a passing test, a hanging server and its return. Every number on the overview, the producer's monitors and the lounge TV was equal to `team-status.json`. `npm run game` and `npm run studio` were run with a question, a file change and agents. Not run: a signed-in Claude with this version, and the frame rate on a MacBook Air.
 
 ### Limits
 
@@ -599,7 +608,7 @@ Hand-overs, six agents at once, tools, files, done, a blocked `rm`, a permission
 - Older Claude Code versions ignore events that they do not know. Some print a notice about it. `Interrupt` needs 2.1.335.
 - Not seen in a real run, only built from the documentation: `PermissionDenied`, `elicitation_dialog`.
 - Test and build commands are recognised by name. A project script with another name is not seen. A pass means exit code 0.
-- Hooks run only for sessions started in this repository. Work in a session that was started in the game's folder is not seen.
+- A session started in the game's folder is seen only with `npm run game`. Plain `claude` there, the Claude desktop app and cloud sessions are not.
 - A team ends at your next typed prompt. Agents started later belong to no team, even if you meant to continue it.
 - The hand-over walks follow the org chart, not a message between two agents.
 - `git pull` or an edit that changes a picture makes it new. Two edits of the same file show one sheet.
