@@ -1,13 +1,15 @@
 // Claude Code hook: writes one line of metadata per event to data/events.jsonl.
-// It reads the hook payload from stdin and keeps names, paths and outcomes only. It never
-// keeps prompts, answers, file contents, command arguments or error output. It prints
-// nothing and always exits 0, so it cannot block or change what Claude Code does.
+// It reads the hook payload from stdin and keeps names, paths and outcomes. It never keeps prompts,
+// answers, file contents, command arguments or error output. The words with which Claude asks you
+// something are kept apart (words.js) and only until you have answered. It prints nothing and
+// always exits 0, so it cannot block or change what Claude Code does.
 import { appendFileSync, existsSync, mkdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { bracketed, commandSummary, exitCode, safePath, safeText, slashCommand } from './sanitise.js';
+import { forgetWords, keepWords } from './words.js';
+import { bracketed, checkCommand, commandSummary, exitCode, safePath, safeText, slashCommand } from './sanitise.js';
 
 const CHECKOUT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 // An agent in its own worktree runs that copy of this file. Its events belong in the main checkout.
@@ -56,9 +58,27 @@ function blockedBy(response) {
   return null;
 }
 
+/** Questions to you: what Claude asks, never the choices or your answer. */
+const QUESTIONS = new Set(['AskUserQuestion', 'ExitPlanMode']);
+function question(input) {
+  if (input.tool_name === 'ExitPlanMode') return 'Claude wants you to approve its plan';
+  const asked = Array.isArray(input.tool_input?.questions) ? input.tool_input.questions : [];
+  const first = safeText(asked[0]?.question, 200);
+  return first && asked.length > 1 ? `${first} (and ${asked.length - 1} more)` : first;
+}
+
+/** Whether a test or build command passed: only if the outcome of the whole line settles it. */
+function checked(input, ok) {
+  const found = SHELLS.has(input.tool_name) ? checkCommand(input.tool_input?.command) : null;
+  if (!found) return {};
+  const code = exitCode(input.error);
+  const unsure = input.tool_input.run_in_background === true || input.is_interrupt === true || input.tool_response?.interrupted === true || (!ok && (code === null || code >= 126)); // 126 and more: it did not run, or was stopped
+  return { check: found.check, checkResult: !unsure && found.sure.includes(ok) ? (ok ? 'pass' : 'fail') : null };
+}
+
 /** What to record for each event. Returns a list, because one batch can hold several blocked calls. */
 const RECORD = {
-  SessionStart: (input) => [{ message: 'Session started', source: id(input.source) }],
+  SessionStart: (input) => [{ message: 'Session started', source: id(input.source), folder: safePath(input.cwd, CHECKOUT, homedir()) }],
   SessionEnd: (input) => [{ message: 'Session ended', reason: id(input.reason) }],
   UserPromptSubmit(input) {
     // Claude Code hands a background agent's result to Claude as a prompt. Nobody typed that one.
@@ -76,21 +96,23 @@ const RECORD = {
   PostToolUse(input) {
     const startedRun = id(input.tool_response?.agentId);
     const background = input.tool_response?.status === 'async_launched';
-    return [{ ...toolFields(input), ok: true, ...(startedRun && { startedRun }), ...(background && { background, message: 'Agent works in the background' }) }];
+    return [{ ...toolFields(input), ...checked(input, true), ok: true, ...(startedRun && { startedRun }), ...(background && { background, message: 'Agent works in the background' }) }];
   },
   PostToolUseFailure(input) {
     const code = exitCode(input.error);
-    return [{ ...toolFields(input), ok: false, message: code === null ? 'The tool reported an error' : `Exit code ${code}`, interrupted: input.is_interrupt === true }];
+    return [{ ...toolFields(input), ...checked(input, false), ok: false, message: code === null ? 'The tool reported an error' : `Exit code ${code}`, interrupted: input.is_interrupt === true }];
   },
   PostToolBatch: (input) => (Array.isArray(input.tool_calls) ? input.tool_calls : []).flatMap((call) => {
     const why = blockedBy(call?.tool_response);
     return why ? [{ ...toolFields(call), hook: 'ToolBlocked', ok: false, message: why }] : [];
   }),
-  PermissionRequest: (input) => [{ ...toolFields(input), message: 'Permission requested' }],
+  PermissionRequest: (input) => [QUESTIONS.has(input.tool_name)
+    ? { ...toolFields(input), message: 'Asked you a question', question: question(input) }
+    : { ...toolFields(input), message: 'Permission requested' }],
   PermissionDenied: (input) => [{ ...toolFields(input), hook: 'ToolBlocked', ok: false, message: safeText(`Blocked by auto mode ${bracketed(input.reason)}`.trim()) }],
   SubagentStart: () => [{ message: 'Agent started' }],
   SubagentStop: () => [{ message: 'Agent stopped' }],
-  Notification: (input) => [{ message: id(input.notification_type), notification: id(input.notification_type) }],
+  Notification: (input) => [{ message: id(input.notification_type), notification: id(input.notification_type), notice: safeText(input.message, 160) }],
   StopFailure: (input) => [{ message: safeText(`Claude stopped: API error ${id(input.error) ?? ''}`) }],
   Interrupt: (input) => [{ message: 'Claude was interrupted', source: id(input.source), reason: id(input.reason) }],
   Stop: (input) => [{
@@ -118,8 +140,14 @@ try {
   // Claude Code's own helpers, such as prompt suggestions, stop with an empty agent type.
   const helper = /^Subagent/.test(hook) && input.agent_type === '';
   if (Object.hasOwn(RECORD, hook ?? '') && !helper) {
-    const lines = RECORD[hook](input).map((fields) => JSON.stringify({
-      id: randomUUID(), ts, sessionId: id(input.session_id), hook, ...whoOf(input, hook),
+    const session = id(input.session_id);
+    if (session) forgetWords(DATA, session, hook, input.tool_name);
+    const lines = RECORD[hook](input).map(({ question: asked, notice, ...fields }) => {
+      const event = randomUUID();
+      if (session && (asked || notice)) keepWords(DATA, { session, run: id(input.agent_id), event, question: asked, notice });
+      return { event, fields };
+    }).map(({ event, fields }) => JSON.stringify({
+      id: event, ts, sessionId: id(input.session_id), hook, ...whoOf(input, hook),
       tool: null, filePath: null, command: null, ok: null, message: null,
       run: id(input.agent_id), ...fields,
     }));

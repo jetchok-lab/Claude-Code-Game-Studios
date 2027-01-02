@@ -5,14 +5,16 @@ Read this file before changing anything in `studio-office/`, and update it in th
 - **Stage 1, done: the empty office.**
 - **Stage 2, done: the people.** One character per agent, moved only through `agents.js`.
 - **Stage 3, done: live activity.** Claude Code hooks record what really happens, the server works out each agent's state, and the characters show it. See [Live activity](#live-activity).
-- **Stage 4 (this version): people act out the live events.** Hand-overs, tools, results, the War Room, screenshots and sleep, plus clicking on people. See [Acting out events](#acting-out-events).
+- **Stage 4, done: people act out the live events.** Hand-overs, tools, results, the War Room, screenshots and sleep, plus clicking on people. See [Acting out events](#acting-out-events).
+- **Stage 5 (this version): every screen shows real data.** Monitors, wall screens, the header, `Needs you` and the floor plan, with project facts read from the game's own repository. See [Screens](#screens) and [Game project](#game-project).
 
 ## Ground rules
 
-- Everything for this feature stays inside `studio-office/`, except the hook entries in `.claude/settings.json`. The server only reads files outside it. It writes `nav.json` and the files in `data/`.
+- Everything for this feature stays inside `studio-office/`, except the hook entries in `.claude/settings.json`. The server only reads files outside it, and never writes to the game repository. It writes `nav.json` and the files in `data/`.
+- **The game repository may be private while this one is public.** Never copy its texts, or screenshots that show them, into this repository. Tests use made-up projects.
 - **Never show a number, state or event that was not recorded or read from a real file.** Unknown is `null` in the data and `—` on screen.
 - **No work animation without a recorded event.** Every order to a person names its event in `agents.journal`. Idle habits must never look like work, and history is never acted out as new.
-- **Never record** prompts, answers, file contents, command arguments, error output, environment variables or credentials.
+- **Never record** prompts, answers, file contents, command arguments, error output, environment variables or credentials. The words of a question or notification to you are shown while it is open, with anything secret-looking hidden. They never enter the log and are deleted once it is settled. Only the short launch label of an agent is kept.
 - Three.js `0.160.0` and its addons load from jsdelivr through the import map in `public/index.html`. There is no build step.
 - The server uses only the Node.js standard library and listens on `127.0.0.1:4000` (`PORT` overrides the port).
 - There are no image, font or model files. Textures are drawn on canvases at start-up with a fixed random seed.
@@ -22,8 +24,12 @@ Read this file before changing anything in `studio-office/`, and update it in th
 ```bash
 cd studio-office
 npm start        # http://localhost:4000, needs Node 18+ and internet access for Three.js
+npm run game     # starts Claude Code in the game's folder, seen by the office
+npm run studio   # starts Claude Code here with the game's folder added, so the 49 agents can work on it
+npm run check-setup  # checks this computer and what the running office has seen
+npm run project  # shows which game repository the office reads; add `-- <folder>` to choose one
 npm run org      # rebuilds org.json from the agent files and prints the roster
-npm run verify   # desks, looks, overlaps, walking room, org.json, nav.json routes, engine setting, live activity
+npm run verify   # desks, looks, overlaps, walking room, org.json, nav.json routes, engine setting, live activity, screens
 node scripts/verify-office.mjs --table   # prints the desk table below
 ```
 
@@ -34,13 +40,21 @@ node scripts/verify-office.mjs --table   # prints the desk table below
 | `server.js` | Static files from `public/`, plus the endpoints listed under [API](#server-api) |
 | `hooks/emit.js` | **The recorder.** A Claude Code hook that adds one line to `data/events.jsonl` |
 | `hooks/sanitise.js` | Turns payload values into text that is safe to store |
+| `hooks/words.js` | Keeps the words of an open question in `data/asks/` and deletes them |
 | `hooks/sample.js` | Development tool: records the shape of a payload without its text. Not registered |
 | `hooks/settings.backup.json` | `.claude/settings.json` as it was before this stage |
 | `status/engine.js` | Events in, agent states and counts out. Pure, no files |
 | `status/store.js` | Follows `events.jsonl`, writes session logs and `team-status.json` |
 | `status/board.js` | Reads sprint, stories, decisions, evidence and checks from the project |
+| `status/game-project.js` | Reads title, pillars, roadmap, decisions, risks and engine version of the game |
+| `status/project.js` | Joins both readers and cleans every text |
+| `status/project-path.js`, `project.json` | Finds the game repository. `project.local.json` is the choice on this computer; Git ignores it |
+| `scripts/set-project.mjs` | `npm run project` |
+| `scripts/claude.mjs`, `status/recorder-hooks.js` | `npm run game` and `npm run studio` |
+| `scripts/check-setup.mjs` | `npm run check-setup`. Changes nothing |
 | `data/` | Recorded activity. Git ignores all of it except `raw-sample.jsonl` |
 | `scripts/verify-live.mjs` | Tests of the recorder, engine, board and endpoints, in a temporary folder |
+| `scripts/verify-screens.mjs` | Tests of what the screens say |
 | `scripts/verify-choreography.mjs` | Tests of who does what for which event, with stand-in people |
 | `engine-config.js` | Reads the selected engine from the project's settings |
 | `org.json` | Generated roster: one entry per agent |
@@ -71,10 +85,13 @@ node scripts/verify-office.mjs --table   # prints the desk table below
 | `public/js/navigation.js` | Walking map and path finding, no Three.js |
 | `public/js/labels.js` | Name labels, speech bubbles, symbols |
 | `public/js/test-panel.js` | The hidden panel behind the T key |
-| `public/js/live.js` | Connection to the server: stream, polling, offline, header and status box |
+| `public/js/live.js` | Connection to the server: stream, polling, stale and offline |
+| `public/js/screen-content.js` | **What each screen says** for a status. Pure, no canvas |
+| `public/js/screens.js` | Paints the monitors and wall screens |
+| `public/js/overlay.js` | Header, numbers, `Needs you` panel, floor plan, legend |
 | `public/js/choreographer.js` | **Decides who does what for which event.** No Three.js, no page |
-| `public/js/props.js` | Folders, paper, monitors, bell, red light, camera flash, lounge TV, whiteboard, dimming |
-| `public/js/panels.js` | Clicking and hovering on people, side card, event log, Follow |
+| `public/js/props.js` | Folders, paper, bell, red light, camera flash, new pictures on the lounge TV, whiteboard, dimming |
+| `public/js/panels.js` | Clicking and hovering on people and wall screens, side card, event log, Follow |
 | `public/js/main.js` | Start-up, render loop, `window.studioOffice` |
 
 ## Scene
@@ -165,7 +182,7 @@ To move an agent, move its id in `roster.js`, run `npm run verify`, and update t
 | `anchor`, `seatAnchor` | Empty objects `desk:<id>` and `seat:<id>`; attach characters to these |
 | `monitors` | One entry per screen: `{ name, mesh, canvas, ctx, texture, update() }` |
 
-Every screen has its own canvas and `CanvasTexture`. Monitors are 256 pixels wide. To change one:
+Every screen has its own canvas and `CanvasTexture`. Monitors are 512 pixels wide. `screens.js` owns what they show; to change that, edit `screen-content.js`. For a quick experiment:
 
 ```js
 const screen = studioOffice.desks.get('lead-programmer').monitors[0];
@@ -309,7 +326,7 @@ HTML above the canvas, scaled with zoom. Below 25 screen pixels per unit idle la
 
 ## Other objects to attach to
 
-- `studioOffice.surfaces`, same fields as a monitor: `war-whiteboard` (empty), `war-display-1`, `war-display-2`, `lounge-tv`, `arcade-screen`, `entrance-directory`, `corridor-monitor`.
+- `studioOffice.surfaces`, same fields as a monitor: `war-whiteboard`, `war-display-1`, `war-display-2`, `lounge-tv`, `arcade-screen`, `entrance-directory`, `corridor-monitor`.
 - `studioOffice.racks`: `godot`, `unity`, `unreal`, each `{ id, active, mesh, position }`.
 - `studioOffice.anchors`: `desk-bell`, as `{ object, offset }`.
 - `studioOffice.tickers`: a `Set` of `(elapsedSeconds, delta) => void`, called every frame. Add animation here.
@@ -329,7 +346,7 @@ Repeated furniture is merged into `InstancedMesh` objects, so a single chair or 
 
 **Selected engine: Godot**, set by the owner on 2027-01-01 as `engine.name` in the root `project.yaml`. The Godot rack glows cyan; Unity and Unreal are dark. Only the name is set: version, language and specialists are for `/setup-engine`.
 
-`GET /api/engine` returns `{ name, source, rack }`. It looks in `project.local.yaml`, then `project.yaml`, then `technical-preferences.md`, the same order as `_yh_engine_name` in `.claude/hooks/yaml-helper.sh`. After the engine changes, reload the page and the matching rack lights cyan. The Web engine has no rack, so all three stay dark.
+`GET /api/engine` returns `{ name, source, rack }`. The engine that the game itself was made with (`project.godot` or Unity's `ProjectVersion.txt`) comes first. Without one it looks in this repository's `project.local.yaml`, then `project.yaml`, then `technical-preferences.md`, the same order as `_yh_engine_name` in `.claude/hooks/yaml-helper.sh`. After the engine changes, reload the page and the matching rack lights cyan. The Web engine has no rack, so all three stay dark.
 
 ## Colours and materials
 
@@ -381,15 +398,17 @@ Claude Code -> hooks/emit.js -> data/events.jsonl -> server (status/) -> /events
 
 The recorder is registered in `.claude/settings.json` **beside** the existing hooks. No existing entry was changed; restore `hooks/settings.backup.json` to undo it. It runs with `async: true` where a short delay does not matter, so Claude Code does not wait. `Stop`, `StopFailure`, `Interrupt` and `SessionEnd` are not async, because an async hook is killed when Claude Code exits right after them. It prints nothing, always exits 0 and has a 5 second timeout. Without Node or without this folder it does nothing.
 
+**Sessions in the game's folder.** Claude Code loads these hooks only for a session started in this repository. `npm run game` starts one in the game's folder and passes the recorder's entries, and no others, with `--settings` for that session only. Nothing is written to the game repository or to your personal settings. The studio's agents and skills do not exist there; for those use `npm run studio`. Options after `--` go to Claude Code. `sessions[].place` is `game`, `studio`, `other`, or `null` when unknown.
+
 Checked against the official hooks reference and real payloads of Claude Code 2.1.358 (`data/raw-sample.jsonl`).
 
 | Event | Used for | Fields read |
 |---|---|---|
-| `SessionStart`, `SessionEnd` | Session time | `source`; `reason` |
+| `SessionStart`, `SessionEnd` | Session time | `source`, `cwd`; `reason` |
 | `UserPromptSubmit` | Activity, first slash command | Whether `prompt` starts with a command of this project, or is a background agent's report (then only its run id and status word) |
-| `PreToolUse`, `PostToolUse`, `PostToolUseFailure` | Current tool and file, files changed, launches | `tool_name`, `tool_use_id`, path, program names, `subagent_type`, `description` of a launch, the name of a `Skill` if it is a command of this project, `agentId` and `status` of its result, exit code |
+| `PreToolUse`, `PostToolUse`, `PostToolUseFailure` | Current tool and file, files changed, launches | `tool_name`, `tool_use_id`, path, program names, `subagent_type`, `description` of a launch, the name of a `Skill` if it is a command of this project, `agentId` and `status` of its result, exit code, whether the command is a test or build |
 | `PostToolBatch` | Calls that were blocked. Claude Code reports these nowhere else | The fixed first words of `tool_response` |
-| `PermissionRequest`, `Notification` | Who waits for you | `tool_name`; `notification_type` |
+| `PermissionRequest`, `Notification` | Who waits for you, and for what | `tool_name`, path, program names, the first question of `AskUserQuestion` (never its choices or your answer); `notification_type`, `message` |
 | `PermissionDenied` | Calls blocked by auto mode | Rule name in square brackets |
 | `SubagentStart`, `SubagentStop` | An agent starts and stops | `agent_id`, `agent_type` |
 | `Stop`, `StopFailure`, `Interrupt` | End of a turn, agents that were cut off | `background_tasks` ids; `error`; `source`, `reason` |
@@ -398,12 +417,13 @@ Existing logging that stays as it was: `log-agent.sh` and `log-agent-stop.sh` wr
 
 ### Event format
 
-One JSON object per line. Always present: `id`, `ts`, `sessionId`, `hook`, `agent`, `tool`, `filePath`, `command`, `ok`, `message`, `attributed`, `run`. Unavailable values are `null`. A blocked call has the hook name `ToolBlocked`. Some events add `toolUseId`, `target`, `task`, `startedRun`, `background`, `openRuns`, `source`, `reason`, `status`, `reportedRun`, `notification` or `interrupted`.
+One JSON object per line. Always present: `id`, `ts`, `sessionId`, `hook`, `agent`, `tool`, `filePath`, `command`, `ok`, `message`, `attributed`, `run`. Unavailable values are `null`. A blocked call has the hook name `ToolBlocked`. Some events add `toolUseId`, `target`, `task`, `startedRun`, `background`, `openRuns`, `source`, `reason`, `status`, `reportedRun`, `notification`, `folder`, `check`, `checkResult` or `interrupted`.
 
 - `command` holds program names, such as `git commit, npm run`. Arguments are never kept.
 - `filePath` is relative to the project. Outside it, the home folder is written as `~`.
 - `message` is at most 120 characters. `task` is the short label given when an agent is launched, at most 100 characters, with anything that looks like a credential or email address hidden.
-- The launch label is the only free text that is stored.
+- What Claude asks you is never in this file; see `data/asks/` under [Files written](#files-written). The launch label is the only free text that is stored.
+- `check` is `test` or `build` for a known runner (npm, Godot, pytest, cargo and others). `checkResult` is `pass` or `fail` only if the outcome of the whole command line settles it: not behind a pipe, `;` or `||`, not in the background, not for a program that is missing. Else `null`.
 
 ### Who did what
 
@@ -419,7 +439,7 @@ One JSON object per line. Always present: `id`, `ts`, `sessionId`, `hook`, `agen
 | `handoff` | The manager from `org.json`, for 12 seconds after their agent starts, unless busy. **`handoffSource: "org-chart"`**: in reality the main session launched the agent. The three directors have no manager, so they get no hand-over |
 | `done`, then `idle` | `SubagentStop`, for 20 seconds, with a hand-over back to the manager |
 | `rejected` | The launch failed, a background agent reported failure, the agent stopped right after a blocked call, or it stopped while its permission request was open. The message is the reason, for example `Blocked by a permission rule: rm`. Stays until the agent starts again, or 20 seconds after the session ended. Other tool errors are only recorded |
-| `waiting`, `needs-you` | Only a `permission_prompt` notification. Claude Code sends it about 6 seconds after asking. Ends with the agent's next event |
+| `waiting`, `needs-you` | A `permission_prompt` or `elicitation_dialog` notification. Claude Code sends it about 6 seconds after asking. Ends with the agent's next event. `needs-you` also stands for an API error (`StopFailure`) until the session goes on or ends. Waiting for your next prompt (`idle_prompt`) is not a request |
 | `idle` without `done` | The agent was cut off: Esc, an API error, the session ended, or Claude Code no longer lists it as running |
 | `sleeping` | No event for 3 minutes. Agents keep their own state. When every session has ended, the page shows `Session ended` until then |
 
@@ -435,13 +455,25 @@ One JSON object per line. Always present: `id`, `ts`, `sessionId`, `hook`, `agen
 | `handoffs` | Recorded hand-overs, out and back | Selected session |
 | `rejects` | Changes to `rejected` | Selected session |
 | `blockedCommands` | Calls refused by a hook, a permission rule, auto mode or you | Selected session |
-| `filesChanged` | Different project files with a successful Write, Edit or NotebookEdit. Changes made by shell commands are not visible | Selected session |
+| `filesChanged` | Different files of this repository or the game with a successful Write, Edit or NotebookEdit. Changes made by shell commands are not visible | Selected session |
 | `storiesDone` | Stories whose file says done | Project |
 | `screenshots` | Pictures in the evidence folder | Project |
 | `agentsActiveNow` | Agents in `working` | All sessions |
 | `eventsPerMinute` | Events of the last 30 minutes / 30 | All sessions |
 
 `toolCount` counts an agent's finished calls, and `filesTouched` its successful file calls.
+
+**Fields that the screens need:**
+
+| Field | Meaning |
+|---|---|
+| `requests[]` | What waits for you: `kind` (`permission`, `question`, `error`), `agent`, `tool`, `detail` (program, file or question), `message` (the notification's own text), `since`, `sessionId` |
+| `tiers` | `{ active, total }` for directors, leads, specialists and engine specialists. The active ones add up to `agentsActiveNow` |
+| `activity[]` | Events per clock minute and tier for the last 30 minutes. `claude` is the main session, `other` is unknown or helpers. Empty minutes are left out |
+| `agents[].recentTools` | The last 5 finished calls: `tool`, `file`, `command`, `time`, `ok` |
+| `agents[].lastTaskEndedAt` | When the last task ended, in any session |
+| `lastCheck` | The newest test or build command: `kind`, `result`, `command`, `agent`, `time` |
+| `project` | See [Game project](#game-project) |
 
 **Fields that the animations need**, all taken from recorded events:
 
@@ -460,12 +492,36 @@ A picture is new if it appeared while the server was running, kept its size and 
 
 - `data/events.jsonl`: everything the recorder wrote. Never cleaned up automatically. You may delete it while no session runs.
 - `data/sessions/<date-time>-<session id>.jsonl`: the same events per session, only ever added to. At start the server reads these and `events.jsonl`; the event `id` stops repeats.
-- `data/team-status.json`: the latest status, replaced in one step. Its clock values are from the time of writing.
+- `data/asks/<session>~<run>~<event id>.json`: the words of one open question (200 characters) or notification (160), readable only by you. The recorder deletes them when the question is answered, at your next prompt, and when the turn or session ends; the office deletes them as soon as nobody waits. After a crash they go within a day, once the office runs or a new session starts. Words that an earlier version wrote into the logs are removed when the office starts.
+- `data/team-status.json`: the latest status, replaced in one step. It holds those words too while the question is open. Its clock values are from the time of writing.
 - `data/.recorder.lock`: only one server writes. A second one on another port only shows, and takes over if the first disappears.
+
+### Game project
+
+The game lives in its own repository. Only real files there count, and nothing is ever written to it. The folder is, in this order:
+
+1. `STUDIO_OFFICE_PROJECT`
+2. `project.local.json`, written by `npm run project -- <folder>`
+3. The folder named in `project.json`, looked for beside this repository and in `~/Documents/GitHub`, `~/Projects`, `~/GitHub`, `~/Developer`, `~/Documents`, `~/Desktop` and `~`. Of several copies, the one that Git used last
+
+A chosen folder that is missing is never replaced by another. The files are read again every 5 seconds. What cannot be read then is `null`, never the older value; `project.readAt` is the time of the last reading. `project.branch` is the branch that is checked out, because the office shows whatever is on that branch.
+
+| Part | Read from |
+|---|---|
+| `project.name`, `version`, `pillars` | `docs/design/game_design.json`: `project`, and `high_concept.direction_pillars`, else `design_pillars` |
+| `project.engine` | `config/features` in `project.godot`, or Unity's `ProjectVersion.txt` |
+| `board.mission` | The first roadmap stage with unfinished steps in a direction that is in development. `goal` is its `done_when`. The screens call it a stage, not a sprint |
+| `board.stories` | The steps of all roadmap stages. First words of the status: completed, done → `done`; (in) review → `review`; in progress, in development → `in progress`; planned, to do → `backlog`. **Anything else has the status `null` and is shown as unclassified.** `statusText` is the original |
+| `board.decisions`, `project.questions` | Tables in `docs/design/DECISIONS.md`: rows with a date and a decision, and the questions below a heading with "open" |
+| `board.risks` | `production/risk-register/*.md` |
+
+Studio files in the same repository (below) are more exact, so a sprint or story file there replaces the roadmap. Owners and departments are shown only if the file names them.
 
 ### Project board
 
-| Part | Read from | Found on 2027-01-01 |
+These are the files that the studio's own commands write, looked for in the game repository.
+
+| Part | Read from | Found in this repository on 2027-01-01 |
 |---|---|---|
 | Sprint, goal, stories, owners | `production/sprint-status.yaml`; else the newest `production/sprints/sprint-*.md` and the story files `production/epics/*/story-*.md` | No |
 | Slash command | First prompt of the selected session | Live |
@@ -473,14 +529,14 @@ A picture is new if it appeared while the server was running, kept its size and 
 | Evidence | `production/qa/evidence/`, with subfolders | No such folder |
 | Checks | `production/qa/smoke-*.md` verdicts, and test results in `reports/` and `test-results/` | No |
 
-The paths come from the studio's own skills and templates. Missing sources are listed in `board.missing`. A result without a clear verdict, or with no tests run, has `result: null`. `blocked` stories keep that status.
+The paths come from the studio's own skills and templates. Missing sources are listed in `board.missing`. A result without a clear verdict, or with no tests run, has `result: null`. `blocked` stories keep that status. The newest picture has `result: pass` or `fail` if an evidence document beside it names the picture and every criterion is filled in.
 
 ### Server API
 
 | Endpoint | Answer |
 |---|---|
 | `GET /status.json` | The complete status now |
-| `GET /events` | Server-sent events named `status`: the full status on connecting, then one for each real change. Running clocks are not a change; `eventsPerMinute` alone is sent at most every 30 seconds |
+| `GET /events` | Server-sent events named `status`: the full status on connecting, then one for each real change. Running clocks are not a change; `eventsPerMinute` alone is sent at most every 30 seconds. An event named `alive` every 5 seconds confirms that the data is still right |
 | `GET /evidence/<file>` | A picture from the evidence folder. 404 for anything else, including links that lead out |
 | `GET /api/engine`, `GET /api/org`, `GET`/`PUT /api/nav` | Engine, roster, walking map |
 
@@ -493,7 +549,7 @@ The activity endpoints answer only requests addressed to `localhost` or `127.0.0
 | Recorded event | What happens |
 |---|---|
 | `office:handoff-out` (after `SubagentStart`) | The manager takes a folder, gold for directors, else the department colour, walks over, gives it, says the task (8 words at most) and goes home. The agent looks up, takes it, then types. It starts without the folder after 20 seconds or at its first tool. A busy manager goes later |
-| `SubagentStart` | Typing. Monitor brighter, with the real task, file and tool. The ring on the name label fills over 10 minutes |
+| `SubagentStart` | Typing. The ring on the name label fills over 10 minutes |
 | `PreToolUse` | Symbol for 1.5 seconds: pencil (Edit, Write), magnifier (Read, Grep, Glob), terminal (Bash), globe (web), puzzle piece (anything else) |
 | `PostToolUse` of an edit | A sheet of paper lands on the desk for each different file, 6 at most |
 | `SubagentStop`, `done` | Celebrates, carries the folder back, sits down |
@@ -501,22 +557,47 @@ The activity endpoints answer only requests addressed to `localhost` or `127.0.0
 | `ToolBlocked` with `danger` | Red light above the entrance |
 | `Notification` for a permission | The agent raises a hand with "?". The bell on the `YOU` desk hops and glows. Header: `Needs you`. Ends with the answer |
 | `SubagentStart` with `team` | The agent walks to a War Room seat, without a folder, and leaves on its `SubagentStop`. The command alone moves nobody. The whiteboard always shows the real stories, coloured by status |
-| `office:screenshot` | Flash at the `qa-tester` desk, and the picture slides onto the lounge TV |
+| `office:screenshot` | Flash at the `qa-tester` desk, and the picture slides onto the lounge TV for 15 seconds |
 | 3 minutes without an event | Everybody without work sleeps and the light drops to 70%. The next event wakes them |
 
 **No replays.** Each event id is acted out once, and never if it is older than 30 seconds. The first status after opening the page, a lost connection or a hidden tab only puts everybody in their real place.
 
-**Connection.** If the stream breaks, the page asks for `/status.json` every second and keeps trying the stream. After 5 seconds without either it goes offline: walks stop, everybody goes idle and all values become `—`.
+**Connection.** If the stream breaks, the page asks for `/status.json` every second and keeps trying the stream. After 5 seconds without either it goes offline: walks stop, everybody goes idle, all values become `—` and every screen says `No connection`. A server that hangs without closing the connection is noticed after 15 silent seconds (`Connection stale`). The header always shows when the data was last confirmed.
 
-**Clicking.** A click on a person, or on a row of the event log, opens the side card and flies behind their shoulder; away from the desk the camera follows them. Esc goes back. Log rows in italics were attributed by Claude Code itself; upright rows were worked out by the office or have no known agent. `Follow` sends the camera along with each new hand-over.
+**Clicking.** A click on a person, or on a row of the event log, opens the side card and flies behind their shoulder; away from the desk the camera follows them. A click on a wall screen moves the camera in front of it. Esc goes back. Log rows in italics were attributed by Claude Code itself; upright rows were worked out by the office or have no known agent. `Follow` sends the camera along with each new hand-over.
 
 **To check that nothing moves without an event,** compare `studioOffice.agents.journal` with the ids in `/status.json`. Each `cause` is an event id, or `quiet since <time>` for falling asleep.
 
-**Not built:** there is no character for you at the `YOU` desk, so `you+claude` activity shows only in the log and the status box. Decisions and checks are in the API but not on the screens.
+**Not built:** there is no character for you at the `YOU` desk, so `you+claude` activity shows only in the log, the numbers and the chart.
+
+### Screens
+
+`screen-content.js` turns a status into plain content, and `screens.js` paints a screen only when its content changed, at most 3 a frame. No monitor shows more than 6 lines below its heading.
+
+| Screen | Shows |
+|---|---|
+| `creative-director` | Title, current sprint or stage and its goal; vision pillars |
+| `technical-director` | The latest 3 decisions with date and status; tracked risks and open questions |
+| `producer` | Backlog and In progress; Review and Done. Cards of the current stage come first with an amber frame. Unclassified stories are only counted |
+| Leads | Stories that name the department or one of its people, with status and owner; who in the pod works now |
+| Specialists | Task, file, the last 5 finished tool calls with times |
+| `qa-tester` | The newest evidence picture with pass, fail or `—` |
+| Engine specialists | Engine and version of the game, the last test or build and its result |
+| Anybody else, at rest | Studio logo and the time since the last task ended |
+| `YOU` desk | What waits for you |
+| `lounge-tv` | Eight numbers and the events a minute for 30 minutes, coloured by tier |
+| `war-whiteboard` | Stories as notes, coloured by status: work in hand first, then the current stage |
+| `war-display-1`, `war-display-2`, `corridor-monitor` | Stories by status; who works now; state of the studio |
+
+`arcade-screen` and `entrance-directory` are decoration and show no data.
+
+The chart colours passed a check for colour-blind readers on this background. `studioOffice.live.screens.page('monitor:producer:0')` returns what a screen says.
+
+**Around the picture** (`overlay.js`): project name, state, session clock and active people by tier; the numbers; `Needs you` with who asks, what, the source and "Answer in your Claude Code terminal"; the floor plan with a dot for each person who is not idle and a cross at the middle of the view. A click on the plan moves the camera there.
 
 ### Seen with real Claude Code (2.1.358, scripted model answers, 2027-01-02)
 
-Hand-overs, six agents at once, tools, files, done, a blocked `rm`, a permission request, `/team-audio`, new screenshots, a server restart and a blocked stream were run. Every order had a matching event. Not run: a signed-in Claude with this version, and the frame rate on a MacBook Air.
+Hand-overs, six agents at once, tools, files, done, a blocked `rm`, a permission request, `/team-audio`, new screenshots, a server restart and a blocked stream were run. Every order had a matching event. For stage 5: a question, a permission request, an API error, five agents with a passing test, a hanging server and its return. Every number on the overview, the producer's monitors and the lounge TV was equal to `team-status.json`. `npm run game` and `npm run studio` were run with a question, a file change and agents. Not run: a signed-in Claude with this version, and the frame rate on a MacBook Air.
 
 ### Limits
 
@@ -525,7 +606,9 @@ Hand-overs, six agents at once, tools, files, done, a blocked `rm`, a permission
 - `SubagentStart` does not name its task. The label is shown once that is certain, normally at once.
 - If Claude Code crashes, its agents stay `working` for up to 30 minutes.
 - Older Claude Code versions ignore events that they do not know. Some print a notice about it. `Interrupt` needs 2.1.335.
-- Not seen in a real run, only built from the documentation: `PermissionDenied`, `StopFailure`.
+- Not seen in a real run, only built from the documentation: `PermissionDenied`, `elicitation_dialog`.
+- Test and build commands are recognised by name. A project script with another name is not seen. A pass means exit code 0.
+- A session started in the game's folder is seen only with `npm run game`. Plain `claude` there, the Claude desktop app and cloud sessions are not.
 - A team ends at your next typed prompt. Agents started later belong to no team, even if you meant to continue it.
 - The hand-over walks follow the org chart, not a message between two agents.
 - `git pull` or an edit that changes a picture makes it new. Two edits of the same file show one sheet.
@@ -534,4 +617,4 @@ Hand-overs, six agents at once, tools, files, done, a blocked `rm`, a permission
 
 ## Later stages
 
-Not built yet: QA results and decisions on the screens, terminal output, pull request status, clickable objects other than people. The desk records, screens, anchors and tickers above are where the rest attaches.
+Not built yet: terminal output, pull request status, clickable objects other than people and wall screens.

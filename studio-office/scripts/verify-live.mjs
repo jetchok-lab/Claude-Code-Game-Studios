@@ -2,14 +2,18 @@
 // Works in a temporary folder with made-up events and never touches data/.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync, appendFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, realpathSync, statSync, symlinkSync, utimesSync, writeFileSync, appendFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { commandSummary, safePath, safeText } from '../hooks/sanitise.js';
+import { checkCommand, commandSummary, safeDocument, safePath, safeText } from '../hooks/sanitise.js';
+import { keepWords } from '../hooks/words.js';
+import { recorderSettings } from '../status/recorder-hooks.js';
 import { Engine } from '../status/engine.js';
 import { parseResults, readBoard } from '../status/board.js';
+import { findProject } from '../status/project-path.js';
+import { readProject } from '../status/project.js';
 
 const OFFICE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const roster = JSON.parse(readFileSync(path.join(OFFICE, 'org.json'), 'utf8')).agents;
@@ -71,7 +75,7 @@ try {
       { hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: `echo ${secret}` }, tool_response: { stdout: secret } },
       { hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', tool_input: { command: 'make' }, error: `Exit code 2\n${secret}` },
       { hook_event_name: 'SubagentStop', agent_id: 'r', agent_type: 'writer', last_assistant_message: secret },
-      { hook_event_name: 'Notification', notification_type: 'permission_prompt', message: secret },
+      { hook_event_name: 'Notification', notification_type: 'permission_prompt', message: `Claude needs your permission, token: ${secret}` },
       { hook_event_name: 'PreToolUse', tool_name: 'Skill', tool_input: { skill: secret, args: secret } },
       { hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: { subagent_type: 'writer', description: 'Short brief', prompt: secret } },
     ];
@@ -86,6 +90,62 @@ try {
     record(JSON.stringify({ ...base, hook_event_name: 'PreToolUse', tool_name: 'Skill', tool_input: { skill: 'team-audio', args: secret } }));
     const last = JSON.parse(readFileSync(path.join(temp, 'hook/events.jsonl'), 'utf8').trim().split('\n').at(-1));
     assert.equal(last.command, '/team-audio');
+  });
+
+  await check('the words of a question stay out of the log and go when it is answered, with or without an office', () => {
+    const data = path.join(temp, 'hook');
+    const asks = () => readdirSync(path.join(data, 'asks')).map((file) => readFileSync(path.join(data, 'asks', file), 'utf8')).join('');
+    const send = (fields) => record(JSON.stringify({ session_id: 'abc', ...fields }));
+    const ask = { questions: [{ question: 'Which drink first? password: hunter2', options: [{ label: 'CHOICE' }] }, { question: 'Second' }] };
+    const question = { hook_event_name: 'PermissionRequest', tool_name: 'AskUserQuestion', tool_input: ask };
+    send({ hook_event_name: 'UserPromptSubmit', prompt: 'x' });
+    assert.equal(asks(), '');
+    send(question);
+    send({ hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'NOTICE' });
+    assert.match(asks(), /"question":"Which drink first\? \[hidden\] \(and 1 more\)"/);
+    assert.ok(asks().includes('NOTICE') && !/hunter2|CHOICE/.test(asks()));
+    assert.ok(readdirSync(path.join(data, 'asks')).every((file) => (statSync(path.join(data, 'asks', file)).mode & 0o77) === 0));
+    send({ hook_event_name: 'PostToolUse', tool_name: 'AskUserQuestion', tool_input: { ...ask, answers: { a: 'ANSWER' } } });
+    assert.equal(asks(), '');
+    for (const end of ['Stop', 'StopFailure', 'Interrupt', 'SessionEnd']) { send(question); send({ hook_event_name: end }); assert.equal(asks(), '', end); }
+    send({ ...question, session_id: 'crashed' });
+    const [left] = readdirSync(path.join(data, 'asks'));
+    utimesSync(path.join(data, 'asks', left), new Date(0), new Date(0));
+    send({ hook_event_name: 'SessionStart', source: 'startup' });
+    assert.equal(asks(), '');
+    assert.ok(!/Which drink|NOTICE|hunter2|CHOICE|ANSWER/.test(readFileSync(path.join(data, 'events.jsonl'), 'utf8')));
+  });
+  await check('a session in the game folder gets this recorder and nothing else from the settings', async () => {
+    const { hooks } = await recorderSettings(path.dirname(OFFICE));
+    const all = Object.values(hooks).flat().flatMap((group) => group.hooks.map((hook) => hook.command));
+    assert.ok(all.length >= 15 && all.every((command) => command.includes(`"${OFFICE}/hooks/emit.js"`) && !command.includes('CLAUDE_PROJECT_DIR')));
+    await assert.rejects(recorderSettings('/tmp/$(x)'));
+  });
+  await check('npm run game and npm run studio start Claude Code in the right folder, whatever is added', () => {
+    const bin = path.join(temp, 'bin');
+    const game = path.join(temp, 'launch game');
+    mkdirSync(bin);
+    mkdirSync(game);
+    writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\npwd -P\nfor a in "$@"; do echo "$a"; done\n', { mode: 0o755 });
+    const start = (mode) => spawnSync(process.execPath, [path.join(OFFICE, 'scripts/claude.mjs'), mode, '--', 'PROMPT'], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, STUDIO_OFFICE_PROJECT: game } }).stdout.trim().split('\n').slice(1);
+    const [folder, option, settings, ...rest] = start('game');
+    assert.deepEqual([folder, option, rest], [realpathSync(game), '--settings', ['--', 'PROMPT']]);
+    assert.deepEqual(Object.keys(JSON.parse(settings)), ['hooks']);
+    assert.deepEqual(start('studio'), [realpathSync(path.dirname(OFFICE)), `--add-dir=${game}`, '--', 'PROMPT']);
+    assert.deepEqual(readdirSync(game), []);
+  });
+  await check('a test or build result counts only when the command line settles it', () => {
+    const cases = {
+      'npm test': ['test', true, false], 'cd game && npm test': ['test', true, false], 'npm run lint && npm test': ['test', true], 'npm test && echo ok': ['test', true],
+      'npm test | tail -5': ['test'], 'npm test || true': ['test'], 'npm test; echo done': ['test'], 'PORT=1 npm run build': ['build', true, false],
+      'godot --headless --path . -s res://tests/shop_test.gd 2>&1': ['test', true, false], '"/Applications/Godot.app/Contents/MacOS/Godot" --headless --export-release mac a.zip': ['build', true, false],
+    };
+    for (const [line, [kind, ...sure]] of Object.entries(cases)) assert.deepEqual(checkCommand(line), { check: kind, sure }, line);
+    for (const line of ['ls', 'echo "npm test"', 'git commit -m "npm test"', 'cat tests/a_test.gd']) assert.equal(checkCommand(line), null, line);
+  });
+  await check('design documents may talk about tokens and secrets, but may not show one', () => {
+    assert.equal(safeDocument('The secret door and the token economy'), 'The secret door and the token economy');
+    for (const text of ['api_key: abc123', 'Mail me@example.com', 'ghp_abcdefghijklmnop']) assert.match(safeDocument(text), /\[hidden\]/);
   });
 
   console.log('Status engine');
@@ -199,6 +259,59 @@ try {
     assert.ok([...Object.values(empty.counts), empty.header.sessionStart, empty.header.runtimeSec, empty.header.lastEventAgoSec].every((value) => value === null));
   });
 
+  await check('a request says who asks, what, and where it comes from, and goes when it is settled', () => {
+    const notice = { agent: 'unknown', notification: 'permission_prompt', notice: 'Claude needs your permission' };
+    const asks = [...start, ...launch(2), event(3, 'PermissionRequest', { run: 'r1', tool: 'Bash', command: 'npm run' })];
+    assert.deepEqual(at(play(asks), 4).requests, []); // not yet certain that you have to do something
+    const [request] = at(play([...asks, event(9, 'Notification', notice)]), 10).requests;
+    assert.deepEqual([request.kind, request.agent, request.tool, request.detail, request.message], ['permission', 'writer', 'Bash', 'npm run', 'Claude needs your permission']);
+    assert.deepEqual(at(play([...asks, event(9, 'Notification', notice), event(12, 'PostToolUse', { run: 'r1', tool: 'Bash', ok: true })]), 13).requests, []);
+    const question = [...start, event(3, 'PermissionRequest', { tool: 'AskUserQuestion', question: 'Which drink?' }), event(9, 'Notification', notice)];
+    const open = at(play(question), 10);
+    assert.deepEqual(open.requests.map((item) => [item.kind, item.agent, item.detail]), [['question', 'you+claude', 'Which drink?']]);
+    assert.equal(at(play([...question, event(12, 'PostToolUse', { tool: 'AskUserQuestion', ok: true })]), 13).header.mode, 'working');
+    assert.deepEqual(at(play([...start, event(9, 'Notification', { agent: 'unknown', notification: 'idle_prompt', notice: 'Waiting for your input' })]), 10).requests, []);
+  });
+  await check('an error of Claude needs you until work goes on', () => {
+    const failed = [...start, event(3, 'StopFailure', { message: 'Claude stopped: API error rate_limit' })];
+    const status = at(play(failed), 4);
+    assert.deepEqual([status.header.mode, status.requests.map((item) => [item.kind, item.message])], ['needs-you', [['error', 'You have reached a usage limit']]]);
+    assert.deepEqual(at(play([...failed, event(5, 'UserPromptSubmit')]), 6).requests, []);
+    assert.deepEqual(at(play([...failed, event(5, 'SessionEnd')]), 6).requests, []);
+  });
+  await check('the last five tool calls, the last task and the last test result', () => {
+    const calls = [1, 2, 3, 4, 5, 6].map((n) => event(3 + n, n === 4 ? 'PostToolUseFailure' : 'PostToolUse', { run: 'r1', tool: 'Read', filePath: `f${n}.md`, ok: n !== 4 }));
+    const test = event(12, 'PostToolUseFailure', { run: 'r1', tool: 'Bash', command: 'godot', ok: false, check: 'test', checkResult: 'fail' });
+    const status = at(play([...start, ...launch(2), ...calls, test, event(14, 'SubagentStop', { run: 'r1' })]), 60);
+    const { recentTools, lastTaskEndedAt } = status.agent('writer');
+    assert.deepEqual(recentTools.map(({ tool, file, ok }) => [tool, file, ok]), [['Bash', null, false], ['Read', 'f6.md', true], ['Read', 'f5.md', true], ['Read', 'f4.md', false], ['Read', 'f3.md', true]]);
+    assert.equal(lastTaskEndedAt, new Date(T0 + 14_000).toISOString());
+    assert.deepEqual([status.lastCheck.kind, status.lastCheck.result, status.lastCheck.agent], ['test', 'fail', 'writer']);
+    assert.equal(status.agent('producer').lastTaskEndedAt, null);
+  });
+  await check('people at work and events a minute by tier add up to the totals', () => {
+    const status = at(play([...start, ...launch(2), ...launch(61, 'r2', 'qa-lead'), ...launch(62, 'r3', 'godot-specialist')]), 63);
+    const { tiers, counts } = status;
+    const sum = (key) => Object.values(tiers).reduce((total, tier) => total + tier[key], 0);
+    assert.deepEqual([sum('active'), sum('total')], [counts.agentsActiveNow, status.agents.length]);
+    assert.deepEqual([tiers.leads, tiers.directors], [{ active: 1, total: 8 }, { active: 0, total: 3 }]);
+    assert.deepEqual(status.activity, [
+      { minute: '2027-01-01T00:00:00.000Z', claude: 3, specialists: 1 }, { minute: '2027-01-01T00:01:00.000Z', claude: 2, leads: 1, engineSpecialists: 1 }]);
+    assert.deepEqual(at(play(start), 1900).activity, []);
+  });
+  await check('a file of the game counts as changed wherever the game lies; other outside files do not', () => {
+    const engine = new Engine(roster);
+    engine.projectFolder = '~/Projects/my_game';
+    for (const [n, filePath] of ['~/Projects/my_game/a.gd', '~/Projects/my_game2/b.gd', '~/notes.md', 'c.md'].entries()) engine.apply(event(n, 'PostToolUse', { tool: 'Write', filePath, ok: true }));
+    assert.equal(at(engine, 5).counts.filesChanged, 2);
+  });
+  await check('a session says whether it was started in the game, here or elsewhere', () => {
+    const engine = new Engine(roster);
+    Object.assign(engine, { projectFolder: '~/Projects/my_game', officeFolder: '~/studio' });
+    for (const [i, folder] of ['~/Projects/my_game', '~/Projects/my_game/scenes', '~/studio', '~/other', undefined].entries()) engine.apply(event(i, 'SessionStart', { sessionId: `p${i}`, folder }));
+    assert.deepEqual(at(engine, 9).sessions.map((session) => session.place).reverse(), ['game', 'game', 'studio', 'other', null]);
+  });
+
   console.log('Project board');
   const project = path.join(temp, 'project');
   const put = (file, body) => { mkdirSync(path.dirname(path.join(project, file)), { recursive: true }); writeFileSync(path.join(project, file), body); };
@@ -221,6 +334,49 @@ try {
     assert.deepEqual(board.decisions.map((item) => [item.title, item.date]), [['ADR-0001: Use scenes', '2026-12-30'], ['ADR-0002: Use signals', null]]);
     assert.deepEqual(board.checks.map((item) => item.result).sort(), ['fail', 'pass']);
     assert.equal(parseResults('<testsuites tests="0"></testsuites>').total, 0);
+  });
+
+  await check("reads a game repository's own design files and guesses nothing", async () => {
+    const game = path.join(temp, 'my_game');
+    const write = (file, body) => { mkdirSync(path.dirname(path.join(game, file)), { recursive: true }); writeFileSync(path.join(game, file), body); };
+    write('project.godot', 'config_version=5\n[application]\nconfig/name="My Game"\nconfig/features=PackedStringArray("4.4", "Forward Plus")\n');
+    write('.git/HEAD', 'ref: refs/heads/main\n');
+    const step = (name, status) => ({ step: name, delivers: `Part ${name}: and more`, status });
+    write('docs/design/game_design.json', JSON.stringify({
+      project: { name: 'My Game', document_version: '1.2' }, high_concept: { design_pillars: [{ name: 'Old' }], direction_pillars: { pillars: [{ name: 'Kind' }, { name: 'Small token: abc123' }] } },
+      roadmap: { completed_foundation: ['x'], direction_1: { status: 'In development', stages: [
+        { stage: 'A', name: 'First', done_when: 'All done', steps: [step('M1', 'Completed (details in review)')] },
+        { stage: 'B', name: 'Second', done_when: 'It works', steps: [step('M2', 'In review'), step('M3', 'In progress'), step('M4', 'Planned (approved)'), step('M5', 'Later'), { step: 'Playtest' }] }] },
+      direction_2: { status: 'Deferred' } },
+    }));
+    write('docs/design/DECISIONS.md', '# Log\n\n| ID | Date | Decision | Status |\n|---|---|---|---|\n| D1 | 2026-01-01 | **Use tiles.** Because. | Approved |\n| D2 | 2026-02-01 | Use signals. More text. | Provisional |\n\n## Still open\n\n| Question | Notes |\n|---|---|\n| How big? | - |\n');
+    const { project: info, board, storiesDone } = await readProject(game);
+    assert.deepEqual([info.name, info.version, info.branch, info.engine.name, info.engine.version, info.pillars, info.questions], ['My Game', '1.2', 'main', 'Godot', '4.4', ['Kind', 'Small [hidden]'], ['How big?']]);
+    assert.deepEqual([board.mission.sprint, board.mission.goal, board.mission.stage, storiesDone], ['Stage B: Second', 'It works', 'B', 1]);
+    assert.deepEqual(board.stories.map((story) => [story.name, story.status, story.owner]), [['M1 Part M1', 'done', null], ['M2 Part M2', 'review', null], ['M3 Part M3', 'in progress', null], ['M4 Part M4', 'backlog', null], ['M5 Part M5', null, null], ['Playtest', null, null]]);
+    assert.deepEqual(board.decisions.map((item) => [item.title, item.date]), [['D2 Use signals', '2026-02-01'], ['D1 Use tiles', '2026-01-01']]);
+    assert.deepEqual(board.risks, []);
+    write('docs/design/game_design.json', '{ half');
+    const broken = await readProject(game);
+    assert.deepEqual([broken.board.stories, broken.board.mission, broken.storiesDone, broken.project.pillars], [[], null, null, []]); // nothing from before
+  });
+  await check('finds the game beside this repository, and never takes another folder than the chosen one', async () => {
+    const office = path.join(temp, 'repos/studio/studio-office');
+    mkdirSync(office, { recursive: true });
+    mkdirSync(path.join(temp, 'repos/my_game'));
+    writeFileSync(path.join(office, 'project.json'), '{ "folder": "my_game" }');
+    assert.match((await findProject(office, {}, temp)).root, /my_game$/);
+    writeFileSync(path.join(office, 'project.local.json'), JSON.stringify({ path: path.join(temp, 'gone') }));
+    assert.equal((await findProject(office, {}, temp)).root, null);
+    assert.equal((await findProject(office, { STUDIO_OFFICE_PROJECT: project }, temp)).root, project);
+  });
+  await check('the newest picture passes only if its evidence document says so for every criterion', async () => {
+    const result = async (...words) => {
+      put('production/qa/evidence/order/order.md', `| # | Criterion | Result | Notes |\n|---|---|---|---|\n${words.map((word, n) => `| AC-${n + 1} | It works | ${word} | |\n`).join('')}| 1 | \`01-open.png\` | Screen | AC-1 |\n`);
+      return (await readBoard(project)).board.evidence[0].result;
+    };
+    assert.deepEqual([await result('PASS', 'PASS'), await result('PASS', 'FAIL'), await result('PASS', 'PASS / FAIL')], ['pass', 'fail', null]);
+    rmSync(path.join(project, 'production/qa/evidence/order/order.md'));
   });
 
   console.log('Server');
@@ -274,6 +430,7 @@ try {
     stream.destroy();
     assert.equal(messages(), 2);
     assert.match(text, /"state":"done"/);
+    assert.ok(!text.includes('PRIVATE'));
   });
   await check('a new picture is reported once; old, renamed and unfinished ones are not', async () => {
     const shots = async () => JSON.parse((await get('/status.json')).body).events.filter((item) => item.hook === 'office:screenshot');
@@ -293,6 +450,26 @@ try {
     await boot();
     await wait(2500);
     assert.deepEqual(await shots(), []); // after a restart it is history
+  });
+  await check('the office shows the words while the question is open, then removes them; older logs are cleaned', async () => {
+    const asked = { ...event(0, 'PermissionRequest', { tool: 'AskUserQuestion', sessionId: 's9' }), ts: new Date().toISOString() };
+    const noticed = { ...event(0, 'Notification', { agent: 'unknown', notification: 'permission_prompt', sessionId: 's9' }), ts: new Date().toISOString() };
+    keepWords(data, { session: 's9', run: null, event: asked.id, question: 'Which drink?' });
+    keepWords(data, { session: 's9', run: null, event: noticed.id, notice: 'Claude asks' });
+    const old = { ...event(0, 'Notification', { agent: 'unknown', notification: 'idle_prompt', sessionId: 's8', notice: 'OLDWORDS' }), ts: new Date(Date.now() + 5).toISOString() };
+    appendFileSync(path.join(data, 'events.jsonl'), [asked, noticed, old].map((item) => `${JSON.stringify(item)}\n`).join(''));
+    const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+    await wait(1700);
+    const open = async () => JSON.parse((await get('/status.json')).body).requests.filter((item) => item.sessionId === 's9').map((item) => [item.detail, item.message]);
+    assert.deepEqual([await open(), readdirSync(path.join(data, 'asks')).length], [[['Which drink?', 'Claude asks']], 2]);
+    await halt();
+    await boot();
+    assert.deepEqual(await open(), [['Which drink?', 'Claude asks']]); // a restart does not lose an open question
+    appendFileSync(path.join(data, 'events.jsonl'), `${JSON.stringify({ ...event(0, 'PostToolUse', { tool: 'AskUserQuestion', ok: true, sessionId: 's9' }), ts: new Date().toISOString() })}\n`);
+    await wait(1700);
+    assert.deepEqual([await open(), readdirSync(path.join(data, 'asks')).length], [[], 0]);
+    const files = ['events.jsonl', 'team-status.json', ...readdirSync(path.join(data, 'sessions')).map((file) => `sessions/${file}`)];
+    for (const file of files) assert.ok(!/OLDWORDS|Which drink|Claude asks/.test(readFileSync(path.join(data, file), 'utf8')), file);
   });
   await check('a restart keeps the history and repeats nothing', async () => {
     const before = JSON.parse((await get('/status.json')).body);

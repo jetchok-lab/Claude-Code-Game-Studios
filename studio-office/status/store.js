@@ -3,9 +3,14 @@ import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { unlinkSync } from 'node:fs';
 import { appendFile, mkdir, open, readdir, readFile, rename, stat, unlink, utimes, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import path from 'node:path';
-import { EVIDENCE_DIR, isPicture, readBoard, readEvidence } from './board.js';
+import { EVIDENCE_DIR, isPicture, readEvidence } from './board.js';
 import { Engine } from './engine.js';
+import { NO_PROJECT, readProject } from './project.js';
+import { findProject } from './project-path.js';
+import { safePath } from '../hooks/sanitise.js';
+import { dropWords, readWords } from '../hooks/words.js';
 
 const TICK_MS = 500;
 const SETTLE_MS = 400; // hooks run side by side, so lines can land slightly out of order
@@ -34,6 +39,8 @@ export function parseEvent(line) {
   if (!event.id || !event.sessionId || !Number.isFinite(Date.parse(event.ts))) return null;
   for (const key of ['toolUseId', 'target', 'startedRun', 'reportedRun', 'status', 'source', 'reason', 'notification']) if (name(raw[key])) event[key] = raw[key];
   if (text(raw.task)) event.task = text(raw.task, 100);
+  if (text(raw.folder, 400)) event.folder = text(raw.folder, 400);
+  if (['test', 'build'].includes(raw.check)) Object.assign(event, { check: raw.check, checkResult: ['pass', 'fail'].includes(raw.checkResult) ? raw.checkResult : null });
   for (const key of ['interrupted', 'background']) if (raw[key] === true) event[key] = true;
   if (Array.isArray(raw.openRuns)) event.openRuns = raw.openRuns.map(name).filter(Boolean);
   return event;
@@ -41,13 +48,15 @@ export function parseEvent(line) {
 
 /** Emits `change` with the full status each time something in it really changes. */
 export class StatusStore extends EventEmitter {
-  constructor({ dataDir, projectRoot, roster }) {
+  /** `office` is this folder. The game repository is looked up again all the time, so it may move. */
+  constructor({ dataDir, office, roster }) {
     super();
     this.setMaxListeners(0);
-    Object.assign(this, { dataDir, projectRoot });
+    Object.assign(this, { dataDir, office, projectRoot: null });
     this.file = path.join(dataDir, 'events.jsonl');
     this.sessionsDir = path.join(dataDir, 'sessions');
     this.engine = new Engine(roster);
+    this.engine.officeFolder = safePath(path.dirname(office), path.dirname(office), homedir());
     this.logs = new Map(); // session id -> log file
     this.saved = new Set(); // event ids already in a session log
     this.broken = new Set(); // logs that end in half a line
@@ -56,24 +65,38 @@ export class StatusStore extends EventEmitter {
     this.waiting = []; // events read but not applied yet
     this.offset = 0;
     this.rest = Buffer.alloc(0);
-    this.project = { board: { mission: null, stories: [], decisions: [], evidence: [], checks: [], missing: [] }, storiesDone: null, screenshots: null };
+    this.project = NO_PROJECT();
     this.key = '';
   }
 
   async start() {
     await mkdir(this.sessionsDir, { recursive: true });
-    const past = await this.loadSaved();
     await this.lock();
+    if (this.recording) await this.forgetOldWords();
+    const past = await this.loadSaved();
     await this.readNew();
     this.waiting.push(...past);
     await this.applyUntil(Date.now());
-    this.project = await readBoard(this.projectRoot);
-    // Whatever is in the evidence folder now is history. Only what comes later is new.
-    this.pictures = new Set((await readEvidence(this.projectRoot)).files.map((item) => item.stamp));
-    this.pending = new Map();
+    await this.refreshProject();
     await this.publish();
     this.timer = setTimeout(() => this.tick(), TICK_MS);
     this.timer.unref();
+  }
+
+  /** Reads the game repository again. What cannot be read now is unknown; an older answer is not kept. */
+  async refreshProject() {
+    this.boardAt = Date.now();
+    const { root, looked, others } = await findProject(this.office);
+    if (root !== this.projectRoot || !this.pictures) {
+      // Whatever is in the evidence folder now is history. Only what comes later is new.
+      this.pictures = new Set(root ? (await readEvidence(root)).files.map((item) => item.stamp) : []);
+      this.pending = new Map();
+      this.projectRoot = root;
+      // How the hooks write a file of the game, which usually lies outside this repository.
+      this.engine.projectFolder = root && safePath(root, path.dirname(this.office), homedir());
+    }
+    const hint = root ? null : `Not found on this computer. Looked for ${looked[0] ?? 'nothing'}`;
+    this.project = root ? await readProject(root, others.length) : NO_PROJECT(hint);
   }
 
   /**
@@ -91,6 +114,30 @@ export class StatusStore extends EventEmitter {
     if (this.recording) return;
     await this.loadSaved(); // the other server may have written some of these already
     this.recording = true;
+  }
+
+  /** An earlier version wrote questions and notices into the logs. Takes them out. */
+  async forgetOldWords() {
+    const clean = (body) => body.split('\n').map((line) => {
+      if (!/"(question|notice)":/.test(line)) return line;
+      try { const { question, notice, ...event } = JSON.parse(line); return JSON.stringify(event); } catch { return ''; }
+    }).join('\n');
+    for (const name of await readdir(this.sessionsDir)) {
+      const file = path.join(this.sessionsDir, name);
+      const body = name.endsWith('.jsonl') ? await readFile(file, 'utf8') : '';
+      if (clean(body) === body) continue;
+      await writeFile(`${file}.new`, clean(body), { mode: 0o600 });
+      await rename(`${file}.new`, file);
+    }
+    const old = `${this.file}.old`; // hooks may add lines at any moment, so the file moves away first
+    if (!(await stat(old).catch(() => null))) { // it is there when an earlier clean-up was cut off
+      const body = await readFile(this.file, 'utf8').catch(() => '');
+      if (clean(body) === body) return;
+      await rename(this.file, old);
+    }
+    await new Promise((resolve) => { setTimeout(resolve, 300); });
+    await appendFile(this.file, clean(await readFile(old, 'utf8')), { mode: 0o600 });
+    await unlink(old);
   }
 
   /** Lets the next server record at once. Synchronous, because it runs while the process ends. */
@@ -125,11 +172,11 @@ export class StatusStore extends EventEmitter {
       await this.applyUntil(Date.now() - SETTLE_MS);
       if (Date.now() - (this.boardAt ?? 0) > BOARD_MS) {
         await this.lock();
-        this.project = await readBoard(this.projectRoot);
-        this.boardAt = Date.now();
+        await this.refreshProject();
       }
       if (Date.now() - (this.evidenceAt ?? 0) > EVIDENCE_MS) await this.checkEvidence();
       await this.save();
+      if (this.recording) dropWords(this.dataDir, this.engine.openWords(Date.now()), this.engine.seen);
       await this.publish();
       this.failing = false;
     } catch (error) {
@@ -143,6 +190,7 @@ export class StatusStore extends EventEmitter {
   /** Reports each new picture once. It must look finished: the same size and time in two checks. */
   async checkEvidence() {
     this.evidenceAt = Date.now();
+    if (!this.projectRoot) return;
     const { files, evidence, total } = await readEvidence(this.projectRoot);
     const pending = new Map();
     for (const { file, time, stamp, size } of files.reverse()) { // oldest first
@@ -193,6 +241,7 @@ export class StatusStore extends EventEmitter {
     const due = this.waiting.splice(0, later < 0 ? this.waiting.length : later);
     for (const event of due) {
       const line = JSON.stringify(event); // before apply, so the log holds what was recorded
+      Object.assign(event, readWords(this.dataDir, event)); // never part of the log
       if (this.engine.apply(event, Date.now()) && !this.saved.has(event.id)) this.unsaved.push({ event, line });
     }
     await this.save();
@@ -219,17 +268,20 @@ export class StatusStore extends EventEmitter {
   status(session = null) {
     const now = Date.now();
     const { command, ...live } = this.engine.snapshot(now, session);
-    const { board, storiesDone, screenshots } = this.project;
-    const mission = board.mission || command ? { sprint: null, goal: null, source: null, ...board.mission, command } : null;
-    return { generatedAt: new Date(now).toISOString(), ...live, board: { ...board, mission }, counts: { ...live.counts, storiesDone, screenshots } };
+    const { board, project, storiesDone, screenshots } = this.project;
+    const mission = board.mission || command ? { sprint: null, goal: null, source: null, stage: null, ...board.mission, command } : null;
+    return { generatedAt: new Date(now).toISOString(), ...live, project, board: { ...board, mission }, counts: { ...live.counts, storiesDone, screenshots } };
   }
+
+  /** Sent every few seconds, so that a page can tell a quiet office from a dead connection. */
+  alive() { return { at: new Date().toISOString(), projectReadAt: this.project.project.readAt, ok: !this.failing }; }
 
   hasSession(id) { return this.engine.sessions.has(id); }
 
   async publish() {
     const status = this.status();
-    const { generatedAt, header: { runtimeSec, lastEventAgoSec, ...header }, counts: { eventsPerMinute, ...counts }, ...body } = status;
-    const key = JSON.stringify([header, counts, body]);
+    const { generatedAt, header: { runtimeSec, lastEventAgoSec, ...header }, counts: { eventsPerMinute, ...counts }, project: { readAt, ...project }, ...body } = status;
+    const key = JSON.stringify([header, counts, project, body]);
     const now = Date.now();
     // Clocks tick all the time; that is not news. The event rate falls slowly, so it may wait.
     if (key === this.key && (eventsPerMinute === this.rate || now - this.sentAt < RATE_MS)) return;

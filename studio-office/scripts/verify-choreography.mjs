@@ -50,7 +50,7 @@ function office() {
   };
   const state = { folder: new Map(), sheets: new Map(), alarms: 0, flashes: [], dim: false, bell: false };
   const props = {
-    folder: (id, folder) => state.folder.set(id, folder), inbox() {}, monitor() {}, bell: (on) => { state.bell = on; }, dim: (on) => { state.dim = on; },
+    folder: (id, folder) => state.folder.set(id, folder), inbox() {}, bell: (on) => { state.bell = on; }, dim: (on) => { state.dim = on; },
     sheets: (id, n, drop) => { const before = state.sheets.get(id) ?? 0; state.sheets.set(id, n); return drop && n > before; },
     alarm() { state.alarms += 1; }, flash() {}, screenshot: (event) => state.flashes.push(event.id),
   };

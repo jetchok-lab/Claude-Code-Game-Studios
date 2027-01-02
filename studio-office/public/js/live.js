@@ -1,19 +1,16 @@
 // The connection to the server. Listens to /events, falls back to asking for /status.json
-// every second, and passes each status on: people (choreographer.js), box and event log.
+// every second, and passes each status on: people (choreographer.js), screens (screens.js),
+// the page around the picture (overlay.js) and the event log (panels.js).
 // It decides nothing itself. Unknown values are shown as a dash, unknown agents stay idle.
 import * as agents from '../agents.js';
 import { Choreographer } from './choreographer.js';
+import { createOverlay } from './overlay.js';
 import { createProps } from './props.js';
+import { NONE } from './screen-content.js';
+import { createScreens } from './screens.js';
 
-const MODES = { working: ['#35E08B', 'Working'], sleeping: ['#B9A2FF', 'Sleeping'], 'needs-you': ['#FFB347', 'Needs you'] };
-const ENDED = ['#8A94A6', 'Session ended'];
-const OFFLINE = ['#FF4D5E', 'Not connected'];
-const COUNTS = [
-  ['agentsActiveNow', 'Agents working'], ['handoffs', 'Handoffs'], ['rejects', 'Rejected'], ['blockedCommands', 'Commands blocked'],
-  ['filesChanged', 'Files changed'], ['storiesDone', 'Stories done'], ['screenshots', 'Screenshots'], ['eventsPerMinute', 'Events a minute'],
-];
-export const NONE = '—';
 const OFFLINE_AFTER = 5000; // a short break is not worth showing
+const QUIET_AFTER = 15_000; // the server says something every 5 seconds
 const POLL_MS = 1000;
 const REOPEN_MS = 5000;
 
@@ -40,9 +37,12 @@ export function connectLive(office, panels) {
     office.tickers.add(tick);
   });
   const play = new Choreographer({ agents, props, color, pause, onWalk: (id) => panels.followWalk(id) });
-  const box = createStatusBox();
+  const screens = createScreens(office, agents.list(), props.tv);
+  const overlay = createOverlay(office, panels);
   let status = null;
   let live = false; // false until a first status has shown how things stand
+  let heardAt = Date.now(); // the last sign of life
+  let streamAt = 0; // the same, from the open stream only
   let shownAt = ''; // when the server wrote the newest status shown
 
   function apply(next) {
@@ -52,9 +52,11 @@ export function connectLive(office, panels) {
     // In a hidden tab nothing moves. What happens meanwhile is history by the time anybody looks.
     const watched = live && !document.hidden;
     play.show(next, watched);
-    props.board(next.board, watched);
+    props.board(next.board);
+    screens.show(next);
     live = !document.hidden;
-    box.show(next);
+    overlay.show(next);
+    overlay.contact(next.generatedAt, next.project.readAt);
     panels.show(next);
   }
 
@@ -62,14 +64,16 @@ export function connectLive(office, panels) {
   function goOffline() {
     status = null;
     play.lose();
-    box.offline();
+    overlay.offline();
+    screens.offline();
+    props.board({ mission: null, stories: [] });
     panels.offline();
   }
 
   let source = null;
   let lost = null;
   let polling = null;
-  const found = () => { clearTimeout(lost); lost = null; };
+  const found = () => { clearTimeout(lost); lost = null; heardAt = Date.now(); };
   const missing = () => { lost ??= setTimeout(goOffline, OFFLINE_AFTER); };
 
   /** While the stream is down: one question a second, never two at a time. */
@@ -85,6 +89,7 @@ export function connectLive(office, panels) {
         if (polling !== mine) return;
         found();
         apply(next);
+        if (source.readyState === EventSource.OPEN && Date.now() - streamAt < QUIET_AFTER) { polling = null; return; }
       } catch {
         if (polling !== mine) return;
         live = false;
@@ -103,6 +108,14 @@ export function connectLive(office, panels) {
       found();
       apply(JSON.parse(event.data));
     });
+    source.addEventListener('alive', (event) => {
+      streamAt = Date.now();
+      if (!status) return poll(); // back after a break: what stands on the page is not enough
+      if (polling) return; // the next answer ends the polling
+      const { at, projectReadAt, ok } = JSON.parse(event.data);
+      found();
+      overlay.contact(at, projectReadAt, ok);
+    });
     source.addEventListener('error', () => {
       missing();
       poll();
@@ -115,61 +128,11 @@ export function connectLive(office, panels) {
     if (document.hidden) { live = false; return; }
     if (status) { shownAt = ''; apply(status); }
   });
-  setInterval(() => { if (status) box.tick(status.header); }, 1000);
+  setInterval(() => {
+    // An open connection to a server that hangs brings no error, only silence.
+    if (status && !polling && Date.now() - heardAt > QUIET_AFTER) { overlay.stale(); missing(); poll(); }
+    overlay.tick();
+  }, 1000);
 
-  return { refresh: () => play.refresh(), play, get source() { return polling ? 'polling' : 'stream'; } };
-}
-
-function createStatusBox() {
-  const make = (tag, text = '', className = '') => Object.assign(document.createElement(tag), { textContent: text, className });
-  const box = make('section');
-  box.id = 'live';
-  box.setAttribute('aria-label', 'Live status');
-  const dot = make('span', '', 'dot');
-  const word = make('strong');
-  word.setAttribute('role', 'status');
-  document.getElementById('mode').append(dot, word); // in the page header
-  const mission = make('p');
-  const grid = make('dl');
-  const cells = {};
-  for (const [key, label] of [['runtime', 'Session time'], ['last', 'Last event'], ...COUNTS]) {
-    const row = make('div');
-    cells[key] = make('dd', NONE);
-    row.append(make('dt', label), cells[key]);
-    grid.append(row);
-  }
-  const help = make('p', 'Start the server with "npm start" in studio-office');
-  help.hidden = true;
-  box.append(mission, grid, help);
-  document.body.append(box);
-
-  const setMode = ([color, label]) => {
-    dot.style.setProperty('--status', color);
-    if (word.textContent !== label) word.textContent = label;
-  };
-  const tick = (header) => {
-    const running = header.sessionState === 'open' && header.sessionStart;
-    cells.runtime.textContent = duration(running ? (Date.now() - Date.parse(header.sessionStart)) / 1000 : header.runtimeSec);
-    const ago = duration(header.lastEventAt ? (Date.now() - Date.parse(header.lastEventAt)) / 1000 : null);
-    cells.last.textContent = ago === NONE ? NONE : `${ago} ago`;
-  };
-  return {
-    tick,
-    show(status) {
-      const { mode, sessionState } = status.header;
-      setMode(mode === 'working' && sessionState === 'ended' ? ENDED : MODES[mode] ?? OFFLINE);
-      const { mission: work } = status.board;
-      mission.textContent = [work?.sprint, work?.goal, work?.command].filter(Boolean).join(' · ');
-      mission.hidden = !mission.textContent;
-      tick(status.header);
-      for (const [key] of COUNTS) cells[key].textContent = status.counts[key] ?? NONE;
-      help.hidden = true;
-    },
-    offline() {
-      setMode(OFFLINE);
-      mission.hidden = true;
-      for (const cell of Object.values(cells)) cell.textContent = NONE;
-      help.hidden = false;
-    },
-  };
+  return { refresh: () => play.refresh(), play, screens, get source() { return polling ? 'polling' : 'stream'; } };
 }

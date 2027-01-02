@@ -174,12 +174,30 @@ async function readChecks(root) {
   return checks.sort((a, b) => b.time.localeCompare(a.time)).slice(0, LATEST.checks);
 }
 
+/**
+ * Pass or fail of the newest picture: from the evidence document beside it that names the picture
+ * (.claude/docs/templates/test-evidence.md). null without one, or while a criterion is not filled in.
+ */
+async function evidenceResult(dir, file) {
+  const folder = path.join(dir, path.dirname(file));
+  for (const name of ((await walk(folder, (entry) => /\.md$/i.test(entry), 1)) ?? []).slice(0, 50)) {
+    const text = await read(path.join(folder, name));
+    if (!text?.includes(path.basename(file))) continue;
+    const results = text.split(/\r?\n/).filter((line) => /^\|\s*AC-/i.test(line) && !line.includes(path.basename(file)))
+      .map((line) => line.split('|').map((cell) => cell.replace(/[*`]/g, '').trim().toUpperCase())).filter((cells) => cells.length >= 5).map((cells) => cells[3]);
+    if (results.includes('FAIL')) return 'fail';
+    if (results.length && results.every((result) => result === 'PASS')) return 'pass';
+  }
+  return null;
+}
+
 /** Pictures in the evidence folder, newest first. `total` is null without a folder. */
 export async function readEvidence(root) {
   const dir = path.join(root, EVIDENCE_DIR);
   const images = await walk(dir, (name) => Object.hasOwn(IMAGE_TYPES, path.extname(name).toLowerCase()));
   const files = await stamp(dir, images ?? []);
   const evidence = files.slice(0, LATEST.evidence).map(({ file, time }) => ({ file, time, url: `/evidence/${file.split('/').map(encodeURIComponent).join('/')}` }));
+  if (evidence.length) evidence[0].result = await evidenceResult(dir, evidence[0].file);
   return { files, evidence, total: images ? images.length : null };
 }
 

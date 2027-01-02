@@ -16,10 +16,19 @@ const SECRETS = [
 ];
 export const hideSecrets = (text) => SECRETS.reduce((out, pattern) => out.replace(pattern, HIDDEN), text);
 
+// Design documents talk about tokens and secret doors, so there a value must follow `:` or `=`,
+// and a long run of letters must be more than a file name with hyphens.
+const IN_DOCUMENTS = [...SECRETS.slice(0, 4),
+  /\b[\w-]*(?:password|passwd|passphrase|secret|token|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|credential|bearer|authorization|cookie)s?\b["']?\s*[:=]\s*(?:bearer\s+)?\S+/gi,
+  SECRETS[5],
+  /(?=[A-Za-z0-9+/_=]*\d)(?=[A-Za-z0-9+/_=]*[A-Za-z])[A-Za-z0-9+_=]{32,}/g];
+/** For text from the project's own documents. */
+export const safeDocument = (value, max = 300) => safeText(value, max, (text) => IN_DOCUMENTS.reduce((out, pattern) => out.replace(pattern, HIDDEN), text));
+
 /** One line of plain text with anything secret-looking removed. */
-export function safeText(value, max = MAX) {
+export function safeText(value, max = MAX, hide = hideSecrets) {
   if (typeof value !== 'string') return null;
-  const text = hideSecrets(value.slice(0, 2000)).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const text = hide(value.slice(0, 2000)).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (!text) return null;
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
@@ -64,6 +73,37 @@ export function commandSummary(value) {
 export function slashCommand(prompt, exists) {
   const name = typeof prompt === 'string' ? /^\/([a-z][a-z0-9-]{0,40})(?=\s|$)/.exec(prompt)?.[1] : null;
   return name && exists(name) ? `/${name}` : null;
+}
+
+const TESTS = /^(npm|pnpm|yarn|bun) (run )?test\b|^(npx |pnpm exec |yarn )?(vitest|jest|mocha|pytest|ctest)\b|^playwright test\b|^npx playwright test\b|^python3? -m pytest\b|^(cargo|go|dotnet|swift) test\b|^make (test|check)\b|^node --test\b|^godot\S* .*(-s|--script) \S*(tests?\/|_test\.gd|GdUnitCmdTool|gut_cmdln)|^unity\S* .*-runTests\b/i;
+const BUILDS = /^(npm|pnpm|yarn|bun) (run )?build\b|^(npx )?(tsc|vite build|webpack|rollup)\b|^(cargo|go|dotnet|swift) build\b|^(make|ninja|scons|msbuild|xcodebuild|RunUAT\S*|UnrealBuildTool\S*)\b|^cmake --build\b|^godot\S* .*(--export-\w+|--build-solutions|--import)\b|^unity\S* .*(-build\w*|-executeMethod)\b/i;
+
+/**
+ * The last test or build command in a command line: { check, sure }. `sure` lists the outcomes of
+ * the whole line that also settle the outcome of that command. Nothing of the command is kept.
+ */
+export function checkCommand(value) {
+  if (typeof value !== 'string') return null;
+  const code = value.slice(0, 4000).split('<<')[0].replace(/\\\n/g, ' ')
+    .replace(/'([^']*)'|"([^"]*)"/g, (all, a, b) => (/^[^\s;|&()`$<>]+$/.test(a ?? b) ? a ?? b : '_'));
+  const parts = code.split(/(\|\||&&|\|&?|;|\n|(?<![>&\d])&(?![>&]))/);
+  let found = null;
+  for (let i = 0; i < parts.length; i += 2) {
+    const words = parts[i].trim().split(/\s+/).filter((word, n, all) => !(/^\w+=/.test(word) && all.slice(0, n).every((other) => /^\w+=/.test(other))));
+    while (RUNNERS.has(words[0]) || /^\d+[smh]?$/.test(words[0] ?? '')) words.shift();
+    if (!words[0]) continue;
+    words[0] = words[0].split('/').pop();
+    const line = words.join(' ');
+    const check = TESTS.test(line) ? 'test' : BUILDS.test(line) ? 'build' : null;
+    if (!check) continue;
+    const after = parts.slice(i + 1).filter((part, n) => n % 2 === 0 || part.trim());
+    const before = parts.slice(0, i).filter((part, n) => (n % 2 === 0 ? part.trim() : part.trim() || part === '\n'));
+    // `a && test && b` succeeds only if the test did. A failure is certain only when nothing else could fail.
+    const pass = after.every((part, n) => n % 2 === 1 || part === '&&') && !before.includes('||');
+    const fail = !after.length && before.every((part, n) => n % 2 === 1 || /^(cd|export) /.test(part.trim()));
+    found = { check, sure: [...(pass ? [true] : []), ...(fail ? [false] : [])] };
+  }
+  return found;
 }
 
 export function exitCode(error) {

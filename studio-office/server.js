@@ -4,21 +4,21 @@ import { createReadStream } from 'node:fs';
 import { readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readEngine } from './engine-config.js';
+import { rackForEngine, readEngine } from './engine-config.js';
 import { isNavMap } from './public/js/navigation.js';
 import { EVIDENCE_DIR, IMAGE_TYPES } from './status/board.js';
+import { readGameEngine } from './status/game-project.js';
 import { StatusStore } from './status/store.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(HERE, 'public');
-const PROJECT_ROOT = process.env.STUDIO_OFFICE_PROJECT || path.dirname(HERE);
 const PORT = Number(process.env.PORT) || 4000;
 const DATA_FILES = { '/api/org': path.join(HERE, 'org.json'), '/api/nav': path.join(HERE, 'nav.json') };
 const MAX_NAV_BYTES = 200_000;
 const HOST = '127.0.0.1'; // this computer only; nothing is exposed to the network
 const OWN_HOSTS = [`localhost:${PORT}`, `${HOST}:${PORT}`];
 const DATA_DIR = process.env.STUDIO_OFFICE_DATA || path.join(HERE, 'data');
-const HEARTBEAT_MS = 25_000;
+const HEARTBEAT_MS = 5000;
 const MAX_UNSENT = 4_000_000;
 
 const MIME = {
@@ -75,7 +75,7 @@ function streamStatus(req, res) {
   res.write('retry: 2000\n\n');
   push(store.status());
   store.on('change', push);
-  const heartbeat = setInterval(() => res.write(': still here\n\n'), HEARTBEAT_MS);
+  const heartbeat = setInterval(() => res.write(`event: alive\ndata: ${JSON.stringify(store.alive())}\n\n`), HEARTBEAT_MS);
   const stop = () => {
     clearInterval(heartbeat);
     store.off('change', push);
@@ -86,14 +86,20 @@ function streamStatus(req, res) {
 
 /** Resolves an evidence URL to a picture that really lies inside the evidence folder, or null. */
 async function resolveEvidence(name) {
-  if (!Object.hasOwn(IMAGE_TYPES, path.extname(name).toLowerCase())) return null;
+  if (!store.projectRoot || !Object.hasOwn(IMAGE_TYPES, path.extname(name).toLowerCase())) return null;
   try {
-    const folder = await realpath(path.join(PROJECT_ROOT, EVIDENCE_DIR));
+    const folder = await realpath(path.join(store.projectRoot, EVIDENCE_DIR));
     const file = await realpath(path.join(folder, name)); // follows links, so a link cannot lead out
     return file.startsWith(folder + path.sep) && Object.hasOwn(IMAGE_TYPES, path.extname(file).toLowerCase()) ? file : null;
   } catch {
     return null;
   }
+}
+
+/** The engine whose rack is lit: what the game itself was made with, else what this studio is set to. */
+async function projectEngine() {
+  const game = store.projectRoot && (await readGameEngine(store.projectRoot));
+  return game ? { name: game.name, source: game.source, rack: rackForEngine(game.name) } : readEngine(path.dirname(HERE));
 }
 
 async function handle(req, res) {
@@ -109,7 +115,7 @@ async function handle(req, res) {
   if (pathname.includes('\0')) return send(res, 400, 'Bad request');
 
   if (pathname === '/api/engine') {
-    return send(res, 200, JSON.stringify(await readEngine(PROJECT_ROOT)), MIME['.json']);
+    return send(res, 200, JSON.stringify(await projectEngine()), MIME['.json']);
   }
 
   const isEvidence = pathname.startsWith('/evidence/');
@@ -153,11 +159,13 @@ server.on('error', (error) => {
 });
 
 const { agents } = JSON.parse(await readFile(DATA_FILES['/api/org'], 'utf8'));
-const store = new StatusStore({ dataDir: DATA_DIR, projectRoot: PROJECT_ROOT, roster: agents });
+const store = new StatusStore({ dataDir: DATA_DIR, office: HERE, roster: agents });
 process.on('exit', () => store.release());
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(0));
 server.listen(PORT, HOST, async () => {
   await store.start(); // after the port is ours, so a failed start writes nothing
   console.log(`Studio Office: http://localhost:${PORT}`);
+  const { name, hint } = store.project.project;
+  console.log(store.projectRoot ? `Game project: ${name ?? 'no title found'} (${store.projectRoot})` : `Game project: ${hint}. Choose it with: npm run project -- /path/to/the/game`);
   if (!store.recording) console.log('Another Studio Office server is already recording, so this one only shows the status.');
 });

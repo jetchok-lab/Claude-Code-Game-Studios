@@ -152,7 +152,7 @@ export function workstation(office, desk, accent, index) {
     monitorStand(office, mount, sw, sh);
     monitors.push(addScreen(
       office, `monitor:${desk.id}:${i}`, within(mount, 0, 0.25 + sh / 2, 0.034), sw, sh,
-      { accent: (index + i) % 3 === 0 ? PALETTE.violet : PALETTE.cyan },
+      { pixels: 512, accent: (index + i) % 3 === 0 ? PALETTE.violet : PALETTE.cyan },
     ));
   }
 

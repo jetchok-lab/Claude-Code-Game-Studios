@@ -253,7 +253,7 @@ export class Choreographer {
     }
   }
 
-  /** Paper, monitor and folder. The pile only ever shows the number of files that were edited. */
+  /** Paper and folder. The pile only ever shows the number of files that were edited. */
   updateDesk(person, recent) {
     const { entry, id } = person;
     const taking = [person.current, ...person.errands].some((errand) => errand?.kind === 'return');
@@ -261,7 +261,6 @@ export class Choreographer {
     const edits = recent.filter((event) => event.hook === 'PostToolUse' && event.agent === id && WRITERS.has(event.tool));
     const dropped = this.props.sheets(id, entry?.filesEdited ?? 0, edits.length > 0);
     if (dropped) this.agents.note(id, 'paper on the desk', edits.at(-1).id);
-    this.props.monitor(id, entry);
   }
 
   folderColor(managerId) {
